@@ -24,7 +24,6 @@ const BASE_LEGS: FlightLeg[] = [
     arrivalGate: "B14",
     status: "in_flight",
     delayMinutes: 0,
-    baseProgress: 0.6,
     cruiseAltitudeFt: 37000,
     cruiseSpeedKts: 486,
   },
@@ -45,7 +44,6 @@ const BASE_LEGS: FlightLeg[] = [
     arrivalGate: "42A",
     status: "scheduled",
     delayMinutes: 0,
-    baseProgress: 0,
     cruiseAltitudeFt: 36000,
     cruiseSpeedKts: 462,
   },
@@ -71,14 +69,23 @@ describe("connectionRisk engine", () => {
     expect(conn.riskLevel).toBe("safe");
   });
 
-  it("shifts connection from safe -> tight -> at_risk -> missed as inbound delay grows", () => {
-    const tightLegs = computeJourneyLegs(BASE_LEGS, { "leg-1": 20 }); // 80m buffer vs 75m MCT
+  it("shifts connection from safe -> tight -> at_risk -> missed as live inbound delay grows", () => {
+    const tightLegs = computeJourneyLegs([
+      { ...BASE_LEGS[0], delayMinutes: 20 },
+      BASE_LEGS[1],
+    ]);
     expect(assessConnections(tightLegs)[0].riskLevel).toBe("tight");
 
-    const atRiskLegs = computeJourneyLegs(BASE_LEGS, { "leg-1": 45 }); // 55m buffer vs 75m MCT
+    const atRiskLegs = computeJourneyLegs([
+      { ...BASE_LEGS[0], delayMinutes: 45 },
+      BASE_LEGS[1],
+    ]);
     expect(assessConnections(atRiskLegs)[0].riskLevel).toBe("at_risk");
 
-    const missedLegs = computeJourneyLegs(BASE_LEGS, { "leg-1": 90 }); // 10m buffer (<15m gate close)
+    const missedLegs = computeJourneyLegs([
+      { ...BASE_LEGS[0], delayMinutes: 90 },
+      BASE_LEGS[1],
+    ]);
     expect(assessConnections(missedLegs)[0].riskLevel).toBe("missed");
   });
 
@@ -89,7 +96,6 @@ describe("connectionRisk engine", () => {
     ];
     const [conn] = assessConnections(computeJourneyLegs(diffTerminal));
     expect(conn.terminalChange).toBe(true);
-    // 45 base + 25 terminal + 30 intl = 100m
     expect(conn.minimumConnectionMinutes).toBe(100);
     expect(conn.riskLevel).toBe("tight");
   });

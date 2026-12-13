@@ -42,24 +42,6 @@ function describeCondition(item: NoaaMetarItem): string {
   return "Fair Weather";
 }
 
-function buildFallbackWeather(icao: string): AirportWeather {
-  const airport = Object.values(AIRPORTS).find((a) => a.icao === icao);
-  return {
-    icao,
-    iata: airport?.iata,
-    rawMetar: `${icao} AUTO 24011KT 10SM SCT038 14/08 A3004 RMK LIVE FEED UNAVAILABLE`,
-    tempC: 14,
-    windDirDeg: 240,
-    windSpeedKts: 11,
-    windGustKts: null,
-    visibilitySm: "10+",
-    flightCategory: "VFR",
-    condition: "Scattered Clouds (cached)",
-    observedAt: new Date().toISOString(),
-    source: "fallback",
-  };
-}
-
 export async function GET(request: NextRequest) {
   const idsParam = request.nextUrl.searchParams.get("ids") ?? "";
   const requestedIds = idsParam
@@ -108,11 +90,11 @@ export async function GET(request: NextRequest) {
     const payload = (await res.json()) as unknown;
     const items = Array.isArray(payload) ? (payload as NoaaMetarItem[]) : [];
 
-    const byIcao = new Map<string, AirportWeather>();
+    const weather: AirportWeather[] = [];
     for (const item of items) {
       if (!item.icaoId) continue;
       const icao = item.icaoId.toUpperCase();
-      byIcao.set(icao, {
+      weather.push({
         icao,
         iata: icaoToIata.get(icao),
         rawMetar: item.rawOb ?? `${icao} METAR`,
@@ -128,14 +110,15 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    const weather = uniqueIds.map((icao) => byIcao.get(icao) ?? buildFallbackWeather(icao));
     return NextResponse.json({ weather });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown weather error";
-    const weather = uniqueIds.map((icao) => buildFallbackWeather(icao));
-    return NextResponse.json({
-      weather,
-      warning: `Live NOAA METAR unavailable (${message}); showing fallback data.`,
-    });
+    return NextResponse.json(
+      {
+        weather: [],
+        error: `Live NOAA METAR unavailable (${message}).`,
+      },
+      { status: 502 }
+    );
   }
 }

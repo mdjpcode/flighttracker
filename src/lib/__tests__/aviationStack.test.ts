@@ -23,7 +23,7 @@ describe("aviationStack helpers", () => {
     expect(mapAviationStackStatus(null)).toBe("scheduled");
   });
 
-  it("maps a valid AviationStack payload to a FlightLeg", () => {
+  it("maps a valid AviationStack payload with live telemetry to a FlightLeg", () => {
     const leg = mapAviationStackToLeg(
       {
         flight_status: "active",
@@ -44,7 +44,15 @@ describe("aviationStack helpers", () => {
         airline: { name: "British Airways", iata: "BA" },
         flight: { iata: "BA117", icao: "BAW117", number: "117" },
         aircraft: { iata: "A35K", registration: "G-XWBA" },
-        live: { altitude: 11277.6, speed_horizontal: 900, is_ground: false },
+        live: {
+          latitude: 52.1,
+          longitude: -31.4,
+          altitude: 11277.6,
+          direction: 282,
+          speed_horizontal: 900,
+          speed_vertical: 0,
+          is_ground: false,
+        },
       },
       new Date("2026-12-13T12:20:00.000Z").getTime()
     );
@@ -57,12 +65,20 @@ describe("aviationStack helpers", () => {
     expect(leg?.arrivalGate).toBe("B14");
     expect(leg?.delayMinutes).toBe(20);
     expect(leg?.status).toBe("in_flight");
-    expect(leg?.cruiseAltitudeFt).toBe(37000);
-    expect(leg?.baseProgress).toBeCloseTo(0.5, 1);
+    expect(leg?.livePosition?.lat).toBe(52.1);
+    expect(leg?.livePosition?.lon).toBe(-31.4);
+    expect(leg?.livePosition?.altitudeFt).toBe(37000);
+    expect(leg?.livePosition?.headingDeg).toBe(282);
   });
 
-  it("returns null when origin or destination IATA is missing", () => {
+  it("returns null when required airport codes or schedule times are missing", () => {
     expect(mapAviationStackToLeg({ departure: { iata: "LHR" } })).toBeNull();
+    expect(
+      mapAviationStackToLeg({
+        departure: { iata: "LHR" },
+        arrival: { iata: "JFK" },
+      })
+    ).toBeNull();
     expect(mapAviationStackToLeg({})).toBeNull();
   });
 });

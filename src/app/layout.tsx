@@ -18,7 +18,7 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "AeroFlight 3D — End-to-End Flight & Connection Tracker",
   description:
-    "Track multi-leg journeys in 3D with live connection risk monitoring, CesiumJS 3D globe and chase camera, live telemetry, NOAA weather, and ATC audio.",
+    "Track live multi-leg journeys in 3D with real-time connection risk monitoring, CesiumJS 3D globe and chase camera, live telemetry, and NOAA weather.",
   manifest: "/manifest.json",
 };
 

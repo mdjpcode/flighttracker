@@ -13,15 +13,6 @@ export type ConnectionRiskLevel =
   | "missed"
   | "cancelled";
 
-export interface AtcFeed {
-  id: string;
-  label: string;
-  frequency: string;
-  facility: "Tower" | "Approach" | "Departure" | "Ground" | "Center";
-  liveAtcUrl?: string;
-  streamUrl?: string;
-}
-
 export interface Airport {
   iata: string;
   icao: string;
@@ -31,13 +22,20 @@ export interface Airport {
   lat: number;
   lon: number;
   elevationFt: number;
-  timezone: string;
   defaultMctMinutes: number;
   terminalChangeExtraMinutes: number;
   internationalExtraMinutes: number;
   transferNote: string;
-  atcFeeds: AtcFeed[];
-  atcRestrictedNote?: string;
+}
+
+export interface LivePosition {
+  lat: number;
+  lon: number;
+  altitudeFt: number;
+  groundSpeedKts: number;
+  headingDeg: number;
+  verticalRateFpm: number;
+  updatedAtUtc: string;
 }
 
 export interface FlightLeg {
@@ -51,17 +49,19 @@ export interface FlightLeg {
   destinationIata: string;
   scheduledDepartureUtc: string;
   scheduledArrivalUtc: string;
+  estimatedDepartureUtc?: string;
+  estimatedArrivalUtc?: string;
   departureTerminal: string;
   departureGate: string;
   arrivalTerminal: string;
   arrivalGate: string;
   status: FlightStatus;
-  /** Baseline delay in minutes before user-simulated extra delay. */
   delayMinutes: number;
-  /** Baseline progress along route (0..1) for in-flight legs. */
-  baseProgress: number;
   cruiseAltitudeFt: number;
   cruiseSpeedKts: number;
+  /** Real-time telemetry when provided by AviationStack live feed. */
+  livePosition?: LivePosition;
+  lastUpdatedUtc?: string;
 }
 
 export interface ComputedLeg extends FlightLeg {
@@ -69,6 +69,7 @@ export interface ComputedLeg extends FlightLeg {
   estimatedDepartureUtc: string;
   estimatedArrivalUtc: string;
   durationMinutes: number;
+  progress: number;
 }
 
 export interface ConnectionAssessment {
@@ -111,6 +112,7 @@ export interface FlightTelemetry {
   elapsedMinutes: number;
   remainingMinutes: number;
   altitudeProfile: number[];
+  isLivePosition: boolean;
 }
 
 export interface LiveAircraft {
@@ -140,7 +142,7 @@ export interface AirportWeather {
   flightCategory: FlightCategory;
   condition: string;
   observedAt: string;
-  source: "noaa" | "fallback";
+  source: "noaa";
 }
 
 export interface RadarFrame {

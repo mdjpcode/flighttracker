@@ -157,7 +157,7 @@ export function buildFlightRoutePoints(
   return points;
 }
 
-/** Compute live telemetry for a leg at a given progress value [0..1]. */
+/** Compute telemetry for a leg, preferring real livePosition telemetry when available. */
 export function computeLegTelemetry(
   leg: ComputedLeg,
   origin: Airport,
@@ -165,6 +165,58 @@ export function computeLegTelemetry(
   progress: number
 ): FlightTelemetry {
   const p = Math.min(1, Math.max(0, progress));
+  const totalNm = Math.round(
+    greatCircleDistanceNm(origin.lat, origin.lon, destination.lat, destination.lon)
+  );
+
+  if (leg.livePosition) {
+    const remainingNm = Math.max(
+      0,
+      Math.round(
+        greatCircleDistanceNm(
+          leg.livePosition.lat,
+          leg.livePosition.lon,
+          destination.lat,
+          destination.lon
+        )
+      )
+    );
+    const liveProgress =
+      totalNm > 0 ? Math.min(1, Math.max(0, 1 - remainingNm / totalNm)) : p;
+    const elapsedMinutes = Math.round(leg.durationMinutes * liveProgress);
+    const remainingMinutes = Math.max(0, leg.durationMinutes - elapsedMinutes);
+
+    const profileSteps = 24;
+    const altitudeProfile: number[] = [];
+    for (let i = 0; i <= profileSteps; i++) {
+      const sampleP = (i / profileSteps) * Math.max(0.05, liveProgress);
+      altitudeProfile.push(
+        altitudeAtProgressFt(
+          sampleP,
+          Math.max(leg.livePosition.altitudeFt, leg.cruiseAltitudeFt),
+          origin.elevationFt,
+          destination.elevationFt
+        )
+      );
+    }
+
+    return {
+      lat: leg.livePosition.lat,
+      lon: leg.livePosition.lon,
+      altitudeFt: leg.livePosition.altitudeFt,
+      groundSpeedKts: leg.livePosition.groundSpeedKts,
+      headingDeg: leg.livePosition.headingDeg,
+      verticalRateFpm: leg.livePosition.verticalRateFpm,
+      progress: liveProgress,
+      totalNm,
+      remainingNm,
+      elapsedMinutes,
+      remainingMinutes,
+      altitudeProfile,
+      isLivePosition: true,
+    };
+  }
+
   const current = interpolateGreatCircle(
     origin.lat,
     origin.lon,
@@ -180,9 +232,6 @@ export function computeLegTelemetry(
     Math.min(1, p + 0.01)
   );
 
-  const totalNm = Math.round(
-    greatCircleDistanceNm(origin.lat, origin.lon, destination.lat, destination.lon)
-  );
   const remainingNm = Math.max(0, Math.round(totalNm * (1 - p)));
   const altitudeFt = altitudeAtProgressFt(
     p,
@@ -206,7 +255,8 @@ export function computeLegTelemetry(
       ? Math.round(computeBearingDeg(origin.lat, origin.lon, destination.lat, destination.lon))
       : Math.round(computeBearingDeg(current.lat, current.lon, ahead.lat, ahead.lon));
 
-  const speedFactor = p < 0.08 ? 0.62 + (p / 0.08) * 0.38 : p > 0.9 ? 1 - ((p - 0.9) / 0.1) * 0.45 : 1;
+  const speedFactor =
+    p < 0.08 ? 0.62 + (p / 0.08) * 0.38 : p > 0.9 ? 1 - ((p - 0.9) / 0.1) * 0.45 : 1;
   const groundSpeedKts =
     p <= 0 || p >= 1 ? 0 : Math.round(leg.cruiseSpeedKts * speedFactor);
 
@@ -240,6 +290,7 @@ export function computeLegTelemetry(
     elapsedMinutes,
     remainingMinutes,
     altitudeProfile,
+    isLivePosition: false,
   };
 }
 

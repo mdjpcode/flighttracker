@@ -97,15 +97,20 @@ export default function CesiumGlobe({
           Cesium.Ion.defaultAccessToken = ionToken;
         }
 
-        const darkImagery = new Cesium.UrlTemplateImageryProvider({
-          url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-          subdomains: ["a", "b", "c", "d"],
-          maximumLevel: 18,
-          credit: "CARTO / OpenStreetMap",
-        });
+        const baseLayer = ionToken
+          ? Cesium.ImageryLayer.fromProviderAsync(
+              Cesium.createWorldImageryAsync({
+                style: Cesium.IonWorldImageryStyle.AERIAL_WITH_LABELS,
+              })
+            )
+          : new Cesium.ImageryLayer(
+              new Cesium.OpenStreetMapImageryProvider({
+                url: "https://tile.openstreetmap.org/",
+              })
+            );
 
         const viewer = new Cesium.Viewer(containerRef.current, {
-          baseLayer: new Cesium.ImageryLayer(darkImagery),
+          baseLayer,
           ...(ionToken ? { terrain: Cesium.Terrain.fromWorldTerrain() } : {}),
           animation: false,
           timeline: false,
@@ -318,7 +323,13 @@ export default function CesiumGlobe({
     if (!viewerReady || !viewer || viewer.isDestroyed() || !Cesium) return;
 
     const activeLeg = legs.find((l) => l.id === activeLegId);
-    if (!activeLeg || !activeTelemetry) return;
+    if (!activeLeg || !activeTelemetry) {
+      if (planeEntityRef.current) {
+        viewer.entities.remove(planeEntityRef.current);
+        planeEntityRef.current = null;
+      }
+      return;
+    }
 
     const altitudeScale = cameraMode === "chase" ? 1 : 6;
     const altitudeMeters =
@@ -366,7 +377,6 @@ export default function CesiumGlobe({
     }
 
     if (cameraMode === "chase") {
-      // Position chase camera behind and slightly above aircraft along heading
       const headingRad = Cesium.Math.toRadians(activeTelemetry.headingDeg);
       const pitchRad = Cesium.Math.toRadians(-18);
       const rangeMeters = 65_000;
@@ -406,6 +416,16 @@ export default function CesiumGlobe({
             roll: 0,
           },
           duration: 1.2,
+        });
+      } else {
+        viewer.camera.flyTo({
+          destination: Cesium.Cartesian3.fromDegrees(-2.5, 49.0, 7_500_000),
+          orientation: {
+            heading: 0,
+            pitch: Cesium.Math.toRadians(-85),
+            roll: 0,
+          },
+          duration: 1.0,
         });
       }
     }

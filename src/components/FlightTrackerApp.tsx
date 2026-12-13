@@ -10,7 +10,6 @@ import {
   Map as MapIcon,
   Plane,
   Radar,
-  Radio,
   Route,
   SlidersHorizontal,
 } from "lucide-react";
@@ -21,41 +20,34 @@ import {
   getWorstConnectionRisk,
 } from "@/lib/connectionRisk";
 import { computeLegTelemetry } from "@/lib/flightMath";
-import { buildPresetJourneys } from "@/lib/mockJourneys";
 import type {
   AirportWeather,
+  FlightLeg,
   Journey,
   LiveAircraft,
   RadarFrame,
 } from "@/lib/types";
-import AtcAudioDrawer from "./AtcAudioDrawer";
 import CesiumGlobe, { type CameraMode } from "./CesiumGlobe";
 import CustomJourneyModal from "./CustomJourneyModal";
 import JourneyPanel from "./JourneyPanel";
 import TelemetryDock from "./TelemetryDock";
 
-type MobileTab = "journey" | "telemetry" | "atc";
+type MobileTab = "journey" | "telemetry";
 type SheetHeight = "collapsed" | "half" | "expanded";
 
+const STORAGE_KEY = "aeroflight3d.journeys.v1";
+
 export default function FlightTrackerApp() {
-  const [journeys, setJourneys] = useState<Journey[]>(() => buildPresetJourneys());
-  const [selectedJourneyId, setSelectedJourneyId] = useState<string>(
-    () => journeys[0].id
-  );
-  const [activeLegId, setActiveLegId] = useState<string>(
-    () => journeys[0].legs[0].id
-  );
-  const [simulatedDelays, setSimulatedDelays] = useState<Record<string, number>>(
-    {}
-  );
-  const [simTick, setSimTick] = useState(0);
+  const [journeys, setJourneys] = useState<Journey[]>([]);
+  const [selectedJourneyId, setSelectedJourneyId] = useState<string | null>(null);
+  const [activeLegId, setActiveLegId] = useState<string>("");
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Map & Layer Controls
   const [cameraMode, setCameraMode] = useState<CameraMode>("globe");
   const [showWeatherRadar, setShowWeatherRadar] = useState(true);
   const [showAirports, setShowAirports] = useState(true);
   const [showLiveRadar, setShowLiveRadar] = useState(false);
-  const [showAtcDrawer, setShowAtcDrawer] = useState(false);
   const [showCustomModal, setShowCustomModal] = useState(false);
 
   // Mobile Sheet Controls
@@ -70,40 +62,70 @@ export default function FlightTrackerApp() {
     useState<LiveAircraft | null>(null);
   const [liveStatusNote, setLiveStatusNote] = useState<string | null>(null);
   const [utcClock, setUtcClock] = useState("");
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // Live UTC Clock
+  // Load saved live journeys from localStorage after mount
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      try {
+        const raw = window.localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as Journey[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setJourneys(parsed);
+          setSelectedJourneyId(parsed[0].id);
+          setActiveLegId(parsed[0].legs[0]?.id ?? "");
+        }
+      } catch {
+        // Ignore malformed localStorage state
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist journeys whenever they change
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(journeys));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [journeys]);
+
+  // Live UTC Clock (updates clock and real-time schedule progress once per minute)
   useEffect(() => {
     const updateClock = () => {
+      const now = new Date();
       setUtcClock(
-        new Date().toLocaleTimeString("en-GB", {
+        now.toLocaleTimeString("en-GB", {
           hour: "2-digit",
           minute: "2-digit",
           second: "2-digit",
           timeZone: "UTC",
         }) + " UTC"
       );
+      if (now.getSeconds() === 0) {
+        setNowMs(now.getTime());
+      }
     };
     updateClock();
     const id = setInterval(updateClock, 1000);
     return () => clearInterval(id);
   }, []);
 
-  // Gentle live flight motion simulation
-  useEffect(() => {
-    const id = setInterval(() => {
-      setSimTick((t) => (t + 1) % 600);
-    }, 1500);
-    return () => clearInterval(id);
-  }, []);
-
   const currentJourney = useMemo(
-    () => journeys.find((j) => j.id === selectedJourneyId) ?? journeys[0],
+    () => journeys.find((j) => j.id === selectedJourneyId) ?? null,
     [journeys, selectedJourneyId]
   );
 
   const computedLegs = useMemo(
-    () => computeJourneyLegs(currentJourney.legs, simulatedDelays),
-    [currentJourney.legs, simulatedDelays]
+    () =>
+      currentJourney ? computeJourneyLegs(currentJourney.legs, nowMs) : [],
+    [currentJourney, nowMs]
   );
 
   const connections = useMemo(
@@ -117,7 +139,7 @@ export default function FlightTrackerApp() {
   );
 
   const activeLeg = useMemo(
-    () => computedLegs.find((l) => l.id === activeLegId) ?? computedLegs[0],
+    () => computedLegs.find((l) => l.id === activeLegId) ?? computedLegs[0] ?? null,
     [computedLegs, activeLegId]
   );
 
@@ -127,27 +149,28 @@ export default function FlightTrackerApp() {
     const dest = getAirport(activeLeg.destinationIata);
     if (!origin || !dest) return null;
 
-    const base = activeLeg.status === "in_flight" ? activeLeg.baseProgress : 0.04;
-    const animatedProgress = Math.min(0.96, base + simTick * 0.00045);
-    return computeLegTelemetry(activeLeg, origin, dest, animatedProgress);
-  }, [activeLeg, simTick]);
+    return computeLegTelemetry(activeLeg, origin, dest, activeLeg.progress);
+  }, [activeLeg]);
 
   const journeyAirportIatas = useMemo(() => {
+    if (!currentJourney) return [];
     const codes = new Set<string>();
     for (const leg of currentJourney.legs) {
       codes.add(leg.originIata);
       codes.add(leg.destinationIata);
     }
     return Array.from(codes);
-  }, [currentJourney.legs]);
+  }, [currentJourney]);
 
-  // Fetch NOAA METAR weather for airports in the active journey
+  // Fetch live NOAA METAR weather for airports in the active journey
   useEffect(() => {
     const icaos = journeyAirportIatas
       .map((iata) => getAirport(iata)?.icao)
       .filter((code): code is string => Boolean(code));
 
-    if (icaos.length === 0) return;
+    if (icaos.length === 0) {
+      return;
+    }
 
     let cancelled = false;
     fetch(`/api/weather?ids=${encodeURIComponent(icaos.join(","))}`)
@@ -158,7 +181,7 @@ export default function FlightTrackerApp() {
         }
       })
       .catch(() => {
-        // Handled cleanly by API route fallback
+        if (!cancelled) setWeatherList([]);
       });
 
     return () => {
@@ -235,25 +258,61 @@ export default function FlightTrackerApp() {
     (journeyId: string) => {
       setSelectedJourneyId(journeyId);
       const found = journeys.find((j) => j.id === journeyId);
-      if (found?.legs[0]) {
-        setActiveLegId(found.legs[0].id);
-      }
-      setSimulatedDelays({});
+      setActiveLegId(found?.legs[0]?.id ?? "");
       setSelectedLiveAircraft(null);
     },
     [journeys]
   );
 
-  const handleCreateCustomJourney = useCallback((journey: Journey) => {
+  const handleCreateJourney = useCallback((journey: Journey) => {
     setJourneys((prev) => [journey, ...prev]);
     setSelectedJourneyId(journey.id);
-    setActiveLegId(journey.legs[0].id);
-    setSimulatedDelays({});
+    setActiveLegId(journey.legs[0]?.id ?? "");
+    setWeatherList([]);
   }, []);
 
-  const handleChangeSimulatedDelay = useCallback((legId: string, minutes: number) => {
-    setSimulatedDelays((prev) => ({ ...prev, [legId]: minutes }));
+  const handleDeleteJourney = useCallback((journeyId: string) => {
+    setJourneys((prev) => {
+      const remaining = prev.filter((j) => j.id !== journeyId);
+      const next = remaining[0] ?? null;
+      setSelectedJourneyId(next?.id ?? null);
+      setActiveLegId(next?.legs[0]?.id ?? "");
+      if (!next) setWeatherList([]);
+      return remaining;
+    });
   }, []);
+
+  const handleRefreshJourney = useCallback(async () => {
+    if (!currentJourney) return;
+    setIsRefreshing(true);
+    try {
+      const refreshedLegs: FlightLeg[] = await Promise.all(
+        currentJourney.legs.map(async (leg) => {
+          try {
+            const res = await fetch(
+              `/api/flights?flight=${encodeURIComponent(leg.flightNumber)}`
+            );
+            const data = (await res.json()) as { leg?: FlightLeg };
+            if (res.ok && data.leg) {
+              return { ...data.leg, id: leg.id };
+            }
+          } catch {
+            // Keep existing leg if refresh fails
+          }
+          return leg;
+        })
+      );
+
+      setJourneys((prev) =>
+        prev.map((j) =>
+          j.id === currentJourney.id ? { ...j, legs: refreshedLegs } : j
+        )
+      );
+      setNowMs(Date.now());
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [currentJourney]);
 
   const cycleSheetHeight = () => {
     setSheetHeight((prev) =>
@@ -292,7 +351,7 @@ export default function FlightTrackerApp() {
               AeroFlight 3D
             </h1>
             <p className="hidden text-[10px] text-slate-400 sm:block">
-              End-to-End Journey & Connection Tracker
+              Live End-to-End Journey & Connection Tracker
             </p>
           </div>
         </div>
@@ -343,13 +402,6 @@ export default function FlightTrackerApp() {
             onClick={handleToggleLiveRadar}
             icon={<Radar className="h-3.5 w-3.5" />}
             label="Live ADS-B"
-          />
-          <ToolbarButton
-            id="btn-layer-atc"
-            active={showAtcDrawer}
-            onClick={() => setShowAtcDrawer((v) => !v)}
-            icon={<Radio className="h-3.5 w-3.5" />}
-            label="ATC Audio"
           />
 
           <div className="mx-1 h-5 w-px bg-slate-800" />
@@ -428,38 +480,30 @@ export default function FlightTrackerApp() {
           journeys={journeys}
           selectedJourneyId={selectedJourneyId}
           onSelectJourney={handleSelectJourney}
+          onDeleteJourney={handleDeleteJourney}
+          onRefreshJourney={handleRefreshJourney}
+          isRefreshing={isRefreshing}
           legs={computedLegs}
           connections={connections}
           worstRisk={worstRisk}
           activeLegId={activeLeg?.id ?? ""}
           onSelectLeg={setActiveLegId}
-          simulatedDelays={simulatedDelays}
-          onChangeSimulatedDelay={handleChangeSimulatedDelay}
-          onResetDelays={() => setSimulatedDelays({})}
-          onOpenCustomModal={() => setShowCustomModal(true)}
+          onOpenAddModal={() => setShowCustomModal(true)}
         />
       </aside>
 
-      {/* Desktop Top-Right ATC Drawer (Optional) */}
-      {showAtcDrawer && (
-        <aside className="pointer-events-auto absolute top-20 right-5 z-20 hidden max-h-[calc(100dvh-260px)] w-[350px] overflow-y-auto lg:block">
-          <AtcAudioDrawer
-            airportIatas={journeyAirportIatas}
-            onClose={() => setShowAtcDrawer(false)}
-          />
-        </aside>
-      )}
-
       {/* Desktop Bottom-Right Telemetry & Weather Dock */}
-      <section className="pointer-events-auto absolute right-5 bottom-5 z-20 hidden w-[460px] max-w-[calc(100vw-420px)] lg:block">
-        <TelemetryDock
-          activeLeg={activeLeg ?? null}
-          telemetry={activeTelemetry}
-          weatherList={weatherList}
-          selectedLiveAircraft={selectedLiveAircraft}
-          onClearLiveAircraft={() => setSelectedLiveAircraft(null)}
-        />
-      </section>
+      {(activeTelemetry || weatherList.length > 0 || selectedLiveAircraft) && (
+        <section className="pointer-events-auto absolute right-5 bottom-5 z-20 hidden w-[460px] max-w-[calc(100vw-420px)] lg:block">
+          <TelemetryDock
+            activeLeg={activeLeg}
+            telemetry={activeTelemetry}
+            weatherList={weatherList}
+            selectedLiveAircraft={selectedLiveAircraft}
+            onClearLiveAircraft={() => setSelectedLiveAircraft(null)}
+          />
+        </section>
+      )}
 
       {/* Mobile Bottom Sheet Drawer */}
       <section
@@ -471,7 +515,6 @@ export default function FlightTrackerApp() {
               : "h-[82dvh]"
         }`}
       >
-        {/* Sheet Drag / Expand Handle */}
         <button
           type="button"
           onClick={cycleSheetHeight}
@@ -500,21 +543,21 @@ export default function FlightTrackerApp() {
               journeys={journeys}
               selectedJourneyId={selectedJourneyId}
               onSelectJourney={handleSelectJourney}
+              onDeleteJourney={handleDeleteJourney}
+              onRefreshJourney={handleRefreshJourney}
+              isRefreshing={isRefreshing}
               legs={computedLegs}
               connections={connections}
               worstRisk={worstRisk}
               activeLegId={activeLeg?.id ?? ""}
               onSelectLeg={setActiveLegId}
-              simulatedDelays={simulatedDelays}
-              onChangeSimulatedDelay={handleChangeSimulatedDelay}
-              onResetDelays={() => setSimulatedDelays({})}
-              onOpenCustomModal={() => setShowCustomModal(true)}
+              onOpenAddModal={() => setShowCustomModal(true)}
             />
           )}
 
           {mobileTab === "telemetry" && (
             <TelemetryDock
-              activeLeg={activeLeg ?? null}
+              activeLeg={activeLeg}
               telemetry={activeTelemetry}
               weatherList={weatherList}
               selectedLiveAircraft={selectedLiveAircraft}
@@ -522,16 +565,12 @@ export default function FlightTrackerApp() {
               compact
             />
           )}
-
-          {mobileTab === "atc" && (
-            <AtcAudioDrawer airportIatas={journeyAirportIatas} />
-          )}
         </div>
 
         {/* Mobile Bottom Tab Bar */}
         <nav
           aria-label="Mobile navigation"
-          className="grid grid-cols-3 border-t border-slate-800/90 bg-slate-950/95 px-2 py-2"
+          className="grid grid-cols-2 border-t border-slate-800/90 bg-slate-950/95 px-2 py-2"
         >
           <MobileTabButton
             active={mobileTab === "journey"}
@@ -549,25 +588,16 @@ export default function FlightTrackerApp() {
               if (sheetHeight === "collapsed") setSheetHeight("half");
             }}
             icon={<SlidersHorizontal className="h-4 w-4" />}
-            label="Telemetry"
-          />
-          <MobileTabButton
-            active={mobileTab === "atc"}
-            onClick={() => {
-              setMobileTab("atc");
-              if (sheetHeight === "collapsed") setSheetHeight("half");
-            }}
-            icon={<Radio className="h-4 w-4" />}
-            label="ATC Audio"
+            label="Telemetry & Weather"
           />
         </nav>
       </section>
 
-      {/* Custom Multi-Leg Journey Modal */}
+      {/* Live Multi-Leg Journey Modal */}
       {showCustomModal && (
         <CustomJourneyModal
           onClose={() => setShowCustomModal(false)}
-          onCreate={handleCreateCustomJourney}
+          onCreate={handleCreateJourney}
         />
       )}
     </main>

@@ -26,28 +26,40 @@ function diffMinutes(startIso: string, endIso: string): number {
 }
 
 /**
- * Compute estimated times and effective delays for every leg in a journey.
- * `simulatedDelayOverrides` maps leg.id -> extra delay minutes (can be negative for early arrival).
+ * Compute estimated times, effective delays, and real-time schedule progress
+ * for every leg in a journey based on actual live timestamps.
  */
 export function computeJourneyLegs(
   legs: FlightLeg[],
-  simulatedDelayOverrides: Record<string, number> = {}
+  nowMs: number = Date.now()
 ): ComputedLeg[] {
   return legs.map((leg) => {
-    const extraDelay = simulatedDelayOverrides[leg.id] ?? 0;
-    const effectiveDelayMinutes = leg.delayMinutes + extraDelay;
-    const estimatedDepartureUtc = addMinutes(
-      leg.scheduledDepartureUtc,
-      effectiveDelayMinutes
+    const estimatedDepartureUtc =
+      leg.estimatedDepartureUtc ??
+      addMinutes(leg.scheduledDepartureUtc, leg.delayMinutes);
+    const estimatedArrivalUtc =
+      leg.estimatedArrivalUtc ??
+      addMinutes(leg.scheduledArrivalUtc, leg.delayMinutes);
+
+    const effectiveDelayMinutes = Math.max(
+      leg.delayMinutes,
+      diffMinutes(leg.scheduledArrivalUtc, estimatedArrivalUtc)
     );
-    const estimatedArrivalUtc = addMinutes(
-      leg.scheduledArrivalUtc,
-      effectiveDelayMinutes
-    );
+
     const durationMinutes = Math.max(
       1,
-      diffMinutes(leg.scheduledDepartureUtc, leg.scheduledArrivalUtc)
+      diffMinutes(estimatedDepartureUtc, estimatedArrivalUtc)
     );
+
+    const depMs = new Date(estimatedDepartureUtc).getTime();
+    const arrMs = new Date(estimatedArrivalUtc).getTime();
+
+    let progress = 0;
+    if (leg.status === "landed") {
+      progress = 1;
+    } else if (leg.status === "in_flight" && arrMs > depMs) {
+      progress = Math.min(0.99, Math.max(0.01, (nowMs - depMs) / (arrMs - depMs)));
+    }
 
     return {
       ...leg,
@@ -55,6 +67,7 @@ export function computeJourneyLegs(
       estimatedDepartureUtc,
       estimatedArrivalUtc,
       durationMinutes,
+      progress,
     };
   });
 }
@@ -82,8 +95,10 @@ export function assessConnections(
     const nextDestAirport = getAirport(outbound.destinationIata);
 
     const terminalChange =
+      inbound.arrivalTerminal !== "Terminal TBD" &&
+      outbound.departureTerminal !== "Terminal TBD" &&
       inbound.arrivalTerminal.trim().toLowerCase() !==
-      outbound.departureTerminal.trim().toLowerCase();
+        outbound.departureTerminal.trim().toLowerCase();
 
     const isInternationalTransfer = Boolean(
       originAirport &&
@@ -137,7 +152,9 @@ export function assessConnections(
       toGate: outbound.departureGate,
       transferNote: terminalChange
         ? hub?.transferNote ?? "Inter-terminal transfer"
-        : `Same terminal (${inbound.arrivalTerminal})`,
+        : inbound.arrivalTerminal === "Terminal TBD"
+          ? "Terminal not yet assigned"
+          : `Same terminal (${inbound.arrivalTerminal})`,
       isInternationalTransfer,
       riskLevel,
       headline,
@@ -185,7 +202,6 @@ function classifyConnectionRisk(input: ClassifyInput): {
     };
   }
 
-  // Boarding gates typically close 15 minutes before departure
   const gateCloseThreshold = 15;
   const marginOverMct = effectiveBufferMinutes - minimumConnectionMinutes;
 
