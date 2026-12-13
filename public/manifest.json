@@ -1,0 +1,9 @@
+{
+  "name": "AeroFlight 3D",
+  "short_name": "AeroFlight",
+  "description": "3D multi-leg flight & connection tracker with live telemetry and weather",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#040914",
+  "theme_color": "#040914"
+}
