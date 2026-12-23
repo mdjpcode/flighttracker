@@ -201,8 +201,9 @@ export default function CustomJourneyModal({
             <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
               <span>
-                <span className="font-semibold">AVIATIONSTACK_API_KEY</span> is not
-                configured on the server yet. Add it in Vercel Environment Variables
+                Add <span className="font-semibold">AVIATIONSTACK_API_KEY</span> or{" "}
+                <span className="font-semibold">AIRLABS_API_KEY</span> in Vercel
+                Environment Variables (or <span className="font-mono">.env.local</span>)
                 and redeploy to look up live flights.
               </span>
             </div>

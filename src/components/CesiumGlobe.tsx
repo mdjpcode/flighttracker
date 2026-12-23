@@ -5,6 +5,7 @@ import { resolveAirport } from "@/lib/airports";
 import { buildFlightRoutePoints } from "@/lib/flightMath";
 import type {
   Airport,
+  AirspaceHazard,
   ComputedLeg,
   FlightTelemetry,
   LiveAircraft,
@@ -20,9 +21,11 @@ interface CesiumGlobeProps {
   cameraMode: CameraMode;
   recenterSignal: number;
   showWeatherRadar: boolean;
+  showHazards?: boolean;
   showAirports: boolean;
   showLiveRadar: boolean;
   radarFrame: RadarFrame | null;
+  hazards?: AirspaceHazard[];
   liveAircraft: LiveAircraft[];
   onSelectLiveAircraft: (aircraft: LiveAircraft | null) => void;
   onSelectLeg: (legId: string) => void;
@@ -48,6 +51,16 @@ function createPlaneSvgDataUrl(color = "#38bdf8", glow = "#0ea5e9"): string {
 const ACTIVE_PLANE_ICON = createPlaneSvgDataUrl("#e0f2fe", "#38bdf8");
 const RADAR_PLANE_ICON = createPlaneSvgDataUrl("#fbbf24", "#f59e0b");
 
+function hazardColorHex(hazard: string): string {
+  const h = hazard.toUpperCase();
+  if (h.includes("CONV") || h.includes("TS") || h.includes("THUNDER")) return "#f43f5e";
+  if (h.includes("TURB")) return "#f59e0b";
+  if (h.includes("ICE") || h.includes("ICING")) return "#06b6d4";
+  if (h.includes("VA") || h.includes("VOLC") || h.includes("ASH")) return "#a855f7";
+  if (h.includes("TC") || h.includes("CYCLONE")) return "#f97316";
+  return "#eab308";
+}
+
 type CesiumModule = typeof import("cesium");
 
 export default function CesiumGlobe({
@@ -57,9 +70,11 @@ export default function CesiumGlobe({
   cameraMode,
   recenterSignal,
   showWeatherRadar,
+  showHazards = false,
   showAirports,
   showLiveRadar,
   radarFrame,
+  hazards = [],
   liveAircraft,
   onSelectLiveAircraft,
   onSelectLeg,
@@ -72,6 +87,7 @@ export default function CesiumGlobe({
   const journeyEntitiesRef = useRef<import("cesium").Entity[]>([]);
   const planeEntityRef = useRef<import("cesium").Entity | null>(null);
   const liveAircraftEntitiesRef = useRef<import("cesium").Entity[]>([]);
+  const hazardEntitiesRef = useRef<import("cesium").Entity[]>([]);
   const lastCameraKeyRef = useRef<string>("");
 
   const [viewerReady, setViewerReady] = useState(false);
@@ -544,6 +560,49 @@ export default function CesiumGlobe({
 
     viewer.scene.requestRender();
   }, [viewerReady, showLiveRadar, liveAircraft]);
+
+  // 7. Render NOAA SIGMET airspace hazard polygons
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    const Cesium = cesiumRef.current;
+    if (!viewerReady || !viewer || viewer.isDestroyed() || !Cesium) return;
+
+    for (const entity of hazardEntitiesRef.current) {
+      viewer.entities.remove(entity);
+    }
+    hazardEntitiesRef.current = [];
+
+    if (showHazards) {
+      for (const hazard of hazards) {
+        const cssColor = hazardColorHex(hazard.hazard);
+        const fill = Cesium.Color.fromCssColorString(cssColor).withAlpha(0.18);
+        const outline = Cesium.Color.fromCssColorString(cssColor).withAlpha(0.75);
+
+        for (const ring of hazard.polygons) {
+          if (ring.length < 3) continue;
+          const flatCoords: number[] = [];
+          for (const [lon, lat] of ring) {
+            flatCoords.push(lon, lat);
+          }
+
+          const entity = viewer.entities.add({
+            name: `${hazard.hazard}${hazard.fir ? ` (${hazard.fir})` : ""}`,
+            polygon: {
+              hierarchy: Cesium.Cartesian3.fromDegreesArray(flatCoords),
+              material: fill,
+              outline: true,
+              outlineColor: outline,
+              outlineWidth: 1.5,
+              height: 0,
+            },
+          });
+          hazardEntitiesRef.current.push(entity);
+        }
+      }
+    }
+
+    viewer.scene.requestRender();
+  }, [viewerReady, showHazards, hazards]);
 
   if (webglError) {
     return (

@@ -5,6 +5,8 @@
 export function sanitizeErrorMessage(message: string): string {
   return message
     .replace(/access_key=[^&\s"']+/gi, "access_key=[REDACTED]")
+    .replace(/api_key=[^&\s"']+/gi, "api_key=[REDACTED]")
+    .replace(/x-api-key\s*:\s*[^\s"']+/gi, "x-api-key: [REDACTED]")
     .replace(/client_secret=[^&\s"']+/gi, "client_secret=[REDACTED]")
     .replace(/authorization:\s*bearer\s+[^\s"']+/gi, "Authorization: Bearer [REDACTED]");
 }

@@ -10,9 +10,12 @@ import {
   Crosshair,
   Globe,
   Map as MapIcon,
+  Pause,
   Plane,
+  Play,
   Radar,
   Route,
+  ShieldAlert,
   SlidersHorizontal,
   X,
 } from "lucide-react";
@@ -25,8 +28,11 @@ import {
 import { computeLegTelemetry } from "@/lib/flightMath";
 import { sanitizeSavedJourneys } from "@/lib/storage";
 import type {
+  AircraftEnrichment,
   Airport,
+  AirportDisruption,
   AirportWeather,
+  AirspaceHazard,
   FlightLeg,
   HealthStatus,
   Journey,
@@ -60,6 +66,7 @@ export default function FlightTrackerApp() {
   const [cameraMode, setCameraMode] = useState<CameraMode>("globe");
   const [recenterSignal, setRecenterSignal] = useState(0);
   const [showWeatherRadar, setShowWeatherRadar] = useState(true);
+  const [showHazards, setShowHazards] = useState(false);
   const [showAirports, setShowAirports] = useState(true);
   const [showLiveRadar, setShowLiveRadar] = useState(false);
   const [showCustomModal, setShowCustomModal] = useState(false);
@@ -72,7 +79,13 @@ export default function FlightTrackerApp() {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [weatherList, setWeatherList] = useState<AirportWeather[]>([]);
   const [weatherError, setWeatherError] = useState<string | null>(null);
-  const [radarFrame, setRadarFrame] = useState<RadarFrame | null>(null);
+  const [radarFrames, setRadarFrames] = useState<RadarFrame[]>([]);
+  const [radarFrameIndex, setRadarFrameIndex] = useState(0);
+  const [isRadarPlaying, setIsRadarPlaying] = useState(false);
+  const [hazards, setHazards] = useState<AirspaceHazard[]>([]);
+  const [disruptions, setDisruptions] = useState<AirportDisruption[]>([]);
+  const [enrichmentCache, setEnrichmentCache] = useState<Record<string, AircraftEnrichment | null>>({});
+  const [enrichmentLoadingKey, setEnrichmentLoadingKey] = useState<string | null>(null);
   const [liveAircraft, setLiveAircraft] = useState<LiveAircraft[]>([]);
   const [selectedLiveAircraft, setSelectedLiveAircraft] =
     useState<LiveAircraft | null>(null);
@@ -299,15 +312,22 @@ export default function FlightTrackerApp() {
     };
   }, [journeyAirportIcaos]);
 
-  // 6. Fetch RainViewer live radar frame
+  // 6. Fetch RainViewer live radar frames (up to 12 past frames for animation)
   useEffect(() => {
     let cancelled = false;
     fetch("/api/radar")
       .then((res) => res.json())
-      .then((data: { frame?: RadarFrame | null; warning?: string }) => {
+      .then((data: { frame?: RadarFrame | null; frames?: RadarFrame[]; warning?: string }) => {
         if (cancelled) return;
-        if (data.frame) {
-          setRadarFrame(data.frame);
+        const list =
+          Array.isArray(data.frames) && data.frames.length > 0
+            ? data.frames
+            : data.frame
+              ? [data.frame]
+              : [];
+        if (list.length > 0) {
+          setRadarFrames(list);
+          setRadarFrameIndex(list.length - 1);
         } else if (data.warning) {
           setBanner((prev) => prev ?? { tone: "warning", message: data.warning! });
         }
@@ -326,6 +346,141 @@ export default function FlightTrackerApp() {
       cancelled = true;
     };
   }, []);
+
+  // 6b. Cycle RainViewer frames while playback is enabled
+  useEffect(() => {
+    if (!isRadarPlaying || !showWeatherRadar || radarFrames.length < 2) {
+      return;
+    }
+    const id = setInterval(() => {
+      setRadarFrameIndex((prev) => (prev + 1) % radarFrames.length);
+    }, 1500);
+    return () => clearInterval(id);
+  }, [isRadarPlaying, showWeatherRadar, radarFrames.length]);
+
+  const activeRadarFrame = radarFrames[radarFrameIndex] ?? radarFrames[radarFrames.length - 1] ?? null;
+
+  // 6c. Fetch global NOAA SIGMET airspace hazards when layer is enabled
+  useEffect(() => {
+    if (!showHazards) return;
+    let cancelled = false;
+    fetch("/api/hazards")
+      .then((res) => res.json())
+      .then((data: { hazards?: AirspaceHazard[]; warning?: string }) => {
+        if (cancelled) return;
+        setHazards(Array.isArray(data.hazards) ? data.hazards : []);
+        if (data.warning) {
+          setBanner((prev) => prev ?? { tone: "warning", message: data.warning! });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBanner((prev) =>
+            prev ?? {
+              tone: "warning",
+              message: "NOAA SIGMET airspace hazards could not be loaded.",
+            }
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showHazards]);
+
+  // 6d. Fetch live FAA NAS Status disruptions for airports in the active journey
+  const journeyAirportIatas = useMemo(() => {
+    if (!currentJourney) return [];
+    const set = new Set<string>();
+    for (const leg of currentJourney.legs) {
+      if (leg.originIata) set.add(leg.originIata);
+      if (leg.destinationIata) set.add(leg.destinationIata);
+    }
+    return Array.from(set).slice(0, 12);
+  }, [currentJourney]);
+
+  useEffect(() => {
+    if (journeyAirportIatas.length === 0) return;
+    let cancelled = false;
+    fetch(`/api/disruptions?codes=${encodeURIComponent(journeyAirportIatas.join(","))}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { disruptions?: AirportDisruption[] } | null) => {
+        if (cancelled) return;
+        setDisruptions(Array.isArray(data?.disruptions) ? data.disruptions : []);
+      })
+      .catch(() => {
+        // Non-fatal; journey tracker continues cleanly without FAA feed
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [journeyAirportIatas]);
+
+  // 6e. Fetch Planespotters.net photo + adsbdb metadata for selected aircraft or active leg
+  const enrichmentTarget = useMemo(() => {
+    if (selectedLiveAircraft) {
+      const hex = selectedLiveAircraft.icao24?.trim().toUpperCase() || undefined;
+      const callsign = selectedLiveAircraft.callsign?.trim().toUpperCase() || undefined;
+      const reg = selectedLiveAircraft.registration?.trim().toUpperCase() || undefined;
+      const key = `live:${hex ?? ""}|${reg ?? ""}|${callsign ?? ""}`;
+      return { key, hex, reg, callsign };
+    }
+    if (activeLeg) {
+      const hex = activeLeg.icao24?.trim().toUpperCase() || activeLeg.livePosition?.icao24 || undefined;
+      const reg =
+        activeLeg.registration && activeLeg.registration !== "N/A"
+          ? activeLeg.registration.trim().toUpperCase()
+          : undefined;
+      const callsign = activeLeg.callsign?.trim().toUpperCase() || undefined;
+      if (!hex && !reg && !callsign) return null;
+      const key = `leg:${hex ?? ""}|${reg ?? ""}|${callsign ?? ""}`;
+      return { key, hex, reg, callsign };
+    }
+    return null;
+  }, [selectedLiveAircraft, activeLeg]);
+
+  useEffect(() => {
+    if (!enrichmentTarget) return;
+    const { key, hex, reg, callsign } = enrichmentTarget;
+    if (key in enrichmentCache) return;
+
+    const query = new URLSearchParams();
+    if (hex) query.set("hex", hex);
+    if (reg) query.set("reg", reg);
+    if (callsign) query.set("callsign", callsign);
+    if (!query.toString()) return;
+
+    let cancelled = false;
+    Promise.resolve()
+      .then(() => {
+        if (!cancelled) setEnrichmentLoadingKey(key);
+        return fetch(`/api/aircraft?${query.toString()}`);
+      })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { enrichment?: AircraftEnrichment | null } | null) => {
+        if (cancelled) return;
+        setEnrichmentCache((prev) => ({ ...prev, [key]: data?.enrichment ?? null }));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setEnrichmentCache((prev) => ({ ...prev, [key]: null }));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setEnrichmentLoadingKey((prev) => (prev === key ? null : prev));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [enrichmentTarget, enrichmentCache]);
+
+  const activeEnrichment = enrichmentTarget ? (enrichmentCache[enrichmentTarget.key] ?? null) : null;
+  const activeEnrichmentLoading = enrichmentTarget
+    ? enrichmentLoadingKey === enrichmentTarget.key
+    : false;
 
   // 7. Fetch OpenSky live ADS-B aircraft when enabled
   useEffect(() => {
@@ -385,6 +540,7 @@ export default function FlightTrackerApp() {
       setSelectedLiveAircraft(null);
       setWeatherList([]);
       setWeatherError(null);
+      setDisruptions([]);
       setBanner(null);
     },
     [journeys]
@@ -396,6 +552,7 @@ export default function FlightTrackerApp() {
     setActiveLegId(journey.legs[0]?.id ?? "");
     setWeatherList([]);
     setWeatherError(null);
+    setDisruptions([]);
     setBanner(null);
   }, []);
 
@@ -408,6 +565,7 @@ export default function FlightTrackerApp() {
       if (!next) {
         setWeatherList([]);
         setWeatherError(null);
+        setDisruptions([]);
       }
       return remaining;
     });
@@ -420,6 +578,7 @@ export default function FlightTrackerApp() {
 
     const failures: string[] = [];
     const warnings: string[] = [];
+    const sourcesUsed = new Set<string>();
     let updatedCount = 0;
 
     try {
@@ -431,11 +590,16 @@ export default function FlightTrackerApp() {
             );
             const data = (await res.json().catch(() => ({}))) as {
               leg?: FlightLeg;
+              source?: string;
+              livePositionSource?: string;
               error?: string;
               warning?: string;
             };
             if (res.ok && data.leg) {
               updatedCount += 1;
+              if (data.source?.startsWith("airlabs")) sourcesUsed.add("AirLabs");
+              else if (data.source?.startsWith("aviationstack")) sourcesUsed.add("AviationStack");
+              if (data.livePositionSource === "adsb.lol") sourcesUsed.add("ADSB.lol");
               if (data.warning) warnings.push(`${leg.flightNumber}: ${data.warning}`);
               return { ...data.leg, id: leg.id };
             }
@@ -467,9 +631,11 @@ export default function FlightTrackerApp() {
           message: warnings.join(" | "),
         });
       } else {
+        const providerLabel =
+          sourcesUsed.size > 0 ? Array.from(sourcesUsed).join(" + ") : "live feed";
         setBanner({
           tone: "info",
-          message: `Updated ${updatedCount}/${currentJourney.legs.length} flight leg(s) from AviationStack.`,
+          message: `Updated ${updatedCount}/${currentJourney.legs.length} flight leg(s) via ${providerLabel}.`,
         });
       }
     } finally {
@@ -484,7 +650,9 @@ export default function FlightTrackerApp() {
   };
 
   const activeBanner = banner ?? (mapWarning ? { tone: "warning" as const, message: mapWarning } : null);
-  const aviationStackConfigured = health ? health.aviationStackConfigured : true;
+  const flightsConfigured = health
+    ? health.aviationStackConfigured || health.airLabsConfigured
+    : true;
 
   return (
     <ErrorBoundary
@@ -505,9 +673,11 @@ export default function FlightTrackerApp() {
               cameraMode={cameraMode}
               recenterSignal={recenterSignal}
               showWeatherRadar={showWeatherRadar}
+              showHazards={showHazards}
               showAirports={showAirports}
               showLiveRadar={showLiveRadar}
-              radarFrame={radarFrame}
+              radarFrame={activeRadarFrame}
+              hazards={hazards}
               liveAircraft={liveAircraft}
               onSelectLiveAircraft={setSelectedLiveAircraft}
               onSelectLeg={setActiveLegId}
@@ -569,9 +739,30 @@ export default function FlightTrackerApp() {
             <ToolbarButton
               id="btn-layer-weather"
               active={showWeatherRadar}
-              onClick={() => setShowWeatherRadar((v) => !v)}
+              onClick={() => {
+                setShowWeatherRadar((v) => {
+                  if (v) setIsRadarPlaying(false);
+                  return !v;
+                });
+              }}
               icon={<CloudRain className="h-3.5 w-3.5" />}
-              label="Weather Radar"
+              label="Radar"
+            />
+            {showWeatherRadar && radarFrames.length > 1 && (
+              <ToolbarButton
+                id="btn-radar-loop"
+                active={isRadarPlaying}
+                onClick={() => setIsRadarPlaying((p) => !p)}
+                icon={isRadarPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                label={isRadarPlaying ? "Pause" : "Loop"}
+              />
+            )}
+            <ToolbarButton
+              id="btn-layer-sigmets"
+              active={showHazards}
+              onClick={() => setShowHazards((v) => !v)}
+              icon={<ShieldAlert className="h-3.5 w-3.5" />}
+              label="SIGMETs"
             />
             <ToolbarButton
               id="btn-layer-airports"
@@ -632,7 +823,12 @@ export default function FlightTrackerApp() {
             <button
               type="button"
               id="btn-mobile-weather"
-              onClick={() => setShowWeatherRadar((v) => !v)}
+              onClick={() => {
+                setShowWeatherRadar((v) => {
+                  if (v) setIsRadarPlaying(false);
+                  return !v;
+                });
+              }}
               aria-label="Toggle live weather radar"
               className={`rounded-xl border p-2 shadow-lg backdrop-blur-xl transition ${
                 showWeatherRadar
@@ -641,6 +837,20 @@ export default function FlightTrackerApp() {
               }`}
             >
               <CloudRain className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              id="btn-mobile-sigmets"
+              onClick={() => setShowHazards((v) => !v)}
+              aria-label="Toggle NOAA SIGMET hazards"
+              className={`rounded-xl border p-2 shadow-lg backdrop-blur-xl transition ${
+                showHazards
+                  ? "border-rose-400/60 bg-rose-500/25 text-rose-200"
+                  : "border-slate-800/85 bg-slate-950/80 text-slate-300"
+              }`}
+            >
+              <ShieldAlert className="h-4 w-4" />
             </button>
 
             <button
@@ -660,7 +870,7 @@ export default function FlightTrackerApp() {
         </header>
 
         {/* Actionable Status / Error Banners */}
-        {(activeBanner || liveStatusNote) && (
+        {(activeBanner || liveStatusNote || (isRadarPlaying && activeRadarFrame)) && (
           <div className="pointer-events-none absolute top-16 left-1/2 z-30 flex w-[min(92vw,520px)] -translate-x-1/2 flex-col items-center gap-1.5 lg:top-20">
             {activeBanner && (
               <div
@@ -693,6 +903,12 @@ export default function FlightTrackerApp() {
               </div>
             )}
 
+            {isRadarPlaying && activeRadarFrame && (
+              <div className="rounded-full border border-sky-500/35 bg-slate-950/85 px-3 py-1 font-mono text-[11px] text-sky-200 shadow-lg backdrop-blur-xl tabular-nums">
+                Radar {new Date(activeRadarFrame.time * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" })} UTC ({radarFrameIndex + 1}/{radarFrames.length})
+              </div>
+            )}
+
             {liveStatusNote && (
               <div className="rounded-full border border-amber-500/35 bg-slate-950/85 px-3 py-1 text-[11px] font-medium text-amber-200 shadow-lg backdrop-blur-xl">
                 {liveStatusNote}
@@ -716,7 +932,8 @@ export default function FlightTrackerApp() {
             activeLegId={activeLeg?.id ?? ""}
             onSelectLeg={setActiveLegId}
             onOpenAddModal={() => setShowCustomModal(true)}
-            aviationStackConfigured={aviationStackConfigured}
+            flightsConfigured={flightsConfigured}
+            disruptions={disruptions}
           />
         </aside>
 
@@ -730,6 +947,8 @@ export default function FlightTrackerApp() {
               weatherError={weatherError}
               selectedLiveAircraft={selectedLiveAircraft}
               onClearLiveAircraft={() => setSelectedLiveAircraft(null)}
+              aircraftEnrichment={activeEnrichment}
+              enrichmentLoading={activeEnrichmentLoading}
             />
           </section>
         )}
@@ -780,7 +999,8 @@ export default function FlightTrackerApp() {
                 activeLegId={activeLeg?.id ?? ""}
                 onSelectLeg={setActiveLegId}
                 onOpenAddModal={() => setShowCustomModal(true)}
-                aviationStackConfigured={aviationStackConfigured}
+                flightsConfigured={flightsConfigured}
+                disruptions={disruptions}
               />
             )}
 
@@ -792,6 +1012,8 @@ export default function FlightTrackerApp() {
                 weatherError={weatherError}
                 selectedLiveAircraft={selectedLiveAircraft}
                 onClearLiveAircraft={() => setSelectedLiveAircraft(null)}
+                aircraftEnrichment={activeEnrichment}
+                enrichmentLoading={activeEnrichmentLoading}
                 compact
               />
             )}
@@ -827,7 +1049,7 @@ export default function FlightTrackerApp() {
           <CustomJourneyModal
             onClose={() => setShowCustomModal(false)}
             onCreate={handleCreateJourney}
-            aviationStackConfigured={aviationStackConfigured}
+            aviationStackConfigured={flightsConfigured}
           />
         )}
       </main>

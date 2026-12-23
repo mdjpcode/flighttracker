@@ -43,6 +43,24 @@ function describeCondition(item: NoaaMetarItem): string {
   return "Fair Weather";
 }
 
+interface NoaaTafItem {
+  icaoId?: string;
+  rawTAF?: string;
+  validTimeFrom?: number | string;
+  validTimeTo?: number | string;
+}
+
+function formatTafTime(raw?: number | string): string | undefined {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return new Date(raw * 1000).toISOString();
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    const parsed = new Date(raw);
+    return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
+  }
+  return undefined;
+}
+
 export async function GET(request: NextRequest) {
   const idsParam = request.nextUrl.searchParams.get("ids") ?? "";
   const requestedIds = idsParam
@@ -70,34 +88,57 @@ export async function GET(request: NextRequest) {
   );
 
   try {
-    const noaaUrl = `https://aviationweather.gov/api/data/metar?ids=${encodeURIComponent(
-      uniqueIds.join(",")
-    )}&format=json`;
+    const encodedIds = encodeURIComponent(uniqueIds.join(","));
+    const metarUrl = `https://aviationweather.gov/api/data/metar?ids=${encodedIds}&format=json`;
+    const tafUrl = `https://aviationweather.gov/api/data/taf?ids=${encodedIds}&format=json`;
 
-    const res = await fetchWithTimeout(
-      noaaUrl,
-      {
-        headers: { "User-Agent": "AeroFlight3D/1.0" },
-        next: { revalidate: 180 },
-      },
-      6000
-    );
+    const [metarRes, tafRes] = await Promise.all([
+      fetchWithTimeout(
+        metarUrl,
+        {
+          headers: { "User-Agent": "AeroFlight3D/1.0" },
+          next: { revalidate: 180 },
+        },
+        6000
+      ),
+      fetchWithTimeout(
+        tafUrl,
+        {
+          headers: { "User-Agent": "AeroFlight3D/1.0" },
+          next: { revalidate: 600 },
+        },
+        6000
+      ).catch(() => null),
+    ]);
 
-    if (res.status === 204) {
+    const tafMap = new Map<string, NoaaTafItem>();
+    if (tafRes && tafRes.ok && tafRes.status !== 204) {
+      const tafPayload = await safeReadJson<unknown>(tafRes);
+      if (Array.isArray(tafPayload)) {
+        for (const item of tafPayload as NoaaTafItem[]) {
+          if (item.icaoId && typeof item.rawTAF === "string" && item.rawTAF.trim()) {
+            tafMap.set(item.icaoId.toUpperCase(), item);
+          }
+        }
+      }
+    }
+
+    if (metarRes.status === 204) {
       return NextResponse.json({ weather: [] });
     }
 
-    if (!res.ok) {
-      throw new Error(`NOAA METAR API returned HTTP ${res.status}`);
+    if (!metarRes.ok) {
+      throw new Error(`NOAA METAR API returned HTTP ${metarRes.status}`);
     }
 
-    const payload = await safeReadJson<unknown>(res);
+    const payload = await safeReadJson<unknown>(metarRes);
     const items = Array.isArray(payload) ? (payload as NoaaMetarItem[]) : [];
 
     const weather: AirportWeather[] = [];
     for (const item of items) {
       if (!item.icaoId) continue;
       const icao = item.icaoId.toUpperCase();
+      const taf = tafMap.get(icao);
       weather.push({
         icao,
         iata: icaoToIata.get(icao),
@@ -123,6 +164,13 @@ export async function GET(request: NextRequest) {
         condition: describeCondition(item),
         observedAt: item.reportTime ?? new Date().toISOString(),
         source: "noaa",
+        ...(taf?.rawTAF
+          ? {
+              tafRaw: taf.rawTAF.trim(),
+              tafValidFrom: formatTafTime(taf.validTimeFrom),
+              tafValidTo: formatTafTime(taf.validTimeTo),
+            }
+          : {}),
       });
     }
 

@@ -4,19 +4,26 @@ import { GET } from "../flights/route";
 import { resetFlightsCache } from "@/lib/flightsService";
 
 describe("/api/flights route", () => {
-  const originalKey = process.env.AVIATIONSTACK_API_KEY;
+  const originalAsKey = process.env.AVIATIONSTACK_API_KEY;
+  const originalAlKey = process.env.AIRLABS_API_KEY;
 
   beforeEach(() => {
     resetFlightsCache();
     process.env.AVIATIONSTACK_API_KEY = "test_secret_key_xyz";
+    delete process.env.AIRLABS_API_KEY;
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    if (originalKey === undefined) {
+    if (originalAsKey === undefined) {
       delete process.env.AVIATIONSTACK_API_KEY;
     } else {
-      process.env.AVIATIONSTACK_API_KEY = originalKey;
+      process.env.AVIATIONSTACK_API_KEY = originalAsKey;
+    }
+    if (originalAlKey === undefined) {
+      delete process.env.AIRLABS_API_KEY;
+    } else {
+      process.env.AIRLABS_API_KEY = originalAlKey;
     }
   });
 
@@ -26,45 +33,51 @@ describe("/api/flights route", () => {
     expect(res.status).toBe(400);
   });
 
-  it("returns 503 when AVIATIONSTACK_API_KEY is missing", async () => {
+  it("returns 503 when neither AVIATIONSTACK_API_KEY nor AIRLABS_API_KEY is set", async () => {
     delete process.env.AVIATIONSTACK_API_KEY;
+    delete process.env.AIRLABS_API_KEY;
     const req = new NextRequest("http://localhost/api/flights?flight=BA117");
     const res = await GET(req);
     expect(res.status).toBe(503);
     const body = (await res.json()) as { error: string };
     expect(body.error).toMatch(/AVIATIONSTACK_API_KEY/);
+    expect(body.error).toMatch(/AIRLABS_API_KEY/);
   });
 
   it("queries flight_icao for 3-letter callsigns, uses limit=10, and enriches global airports", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          data: [
-            {
-              flight_status: "landed",
-              departure: { iata: "LGW", scheduled: "2026-12-22T07:00:00+00:00" },
-              arrival: { iata: "PMI", scheduled: "2026-12-22T10:15:00+00:00" },
-            },
-            {
-              flight_status: "active",
-              flight: { iata: "U2801", icao: "EZY801" },
-              airline: { name: "easyJet" },
-              departure: {
-                iata: "LGW",
-                timezone: "Europe/London",
-                scheduled: "2026-12-23T07:00:00+00:00",
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                flight_status: "landed",
+                departure: { iata: "LGW", scheduled: "2026-12-22T07:00:00+00:00" },
+                arrival: { iata: "PMI", scheduled: "2026-12-22T10:15:00+00:00" },
               },
-              arrival: {
-                iata: "PMI",
-                timezone: "Europe/Madrid",
-                scheduled: "2026-12-23T10:15:00+00:00",
+              {
+                flight_status: "active",
+                flight: { iata: "U2801", icao: "EZY801" },
+                airline: { name: "easyJet" },
+                departure: {
+                  iata: "LGW",
+                  timezone: "Europe/London",
+                  scheduled: "2026-12-23T07:00:00+00:00",
+                },
+                arrival: {
+                  iata: "PMI",
+                  timezone: "Europe/Madrid",
+                  scheduled: "2026-12-23T10:15:00+00:00",
+                },
               },
-            },
-          ],
-        }),
-        { status: 200 }
+            ],
+          }),
+          { status: 200 }
+        )
       )
-    );
+      // ADSB.lol lookup for active flight without live GPS
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ac: [] }), { status: 200 }));
 
     const req = new NextRequest("http://localhost/api/flights?flight=EZY801");
     const res = await GET(req);
@@ -104,6 +117,115 @@ describe("/api/flights route", () => {
     expect(body.error).toMatch(/monthly request limit/i);
   });
 
+  it("falls back to AirLabs when AviationStack hits 429 quota and enriches GPS with ADSB.lol", async () => {
+    process.env.AIRLABS_API_KEY = "airlabs_secret_999";
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      // 1. AviationStack 429
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ error: { code: "usage_limit_reached", message: "limit" } }),
+          { status: 429 }
+        )
+      )
+      // 2. AirLabs response (free plan omits live alt/speed and UTC times)
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            response: {
+              flight_iata: "BA117",
+              flight_icao: "BAW117",
+              airline_iata: "BA",
+              dep_iata: "LHR",
+              arr_iata: "JFK",
+              dep_time: "2026-12-23 08:30",
+              arr_time: "2026-12-23 11:30",
+              status: "en-route",
+            },
+          }),
+          { status: 200 }
+        )
+      )
+      // 3. ADSB.lol live position enrichment
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ac: [
+              {
+                hex: "400936",
+                flight: "BAW117  ",
+                r: "G-ZBKA",
+                t: "B789",
+                lat: 51.2,
+                lon: -28.4,
+                alt_baro: 38000,
+                gs: 465,
+                track: 282,
+                baro_rate: 0,
+                seen_pos: 3.2,
+              },
+            ],
+          }),
+          { status: 200 }
+        )
+      );
+
+    const req = new NextRequest("http://localhost/api/flights?flight=BA117");
+    const res = await GET(req);
+    expect(res.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+
+    const body = (await res.json()) as {
+      source: string;
+      livePositionSource?: string;
+      warning?: string;
+      leg: {
+        registration: string;
+        icao24?: string;
+        livePosition?: { altitudeFt: number; groundSpeedKts: number; source?: string };
+      };
+    };
+    expect(body.source).toBe("airlabs");
+    expect(body.livePositionSource).toBe("adsb.lol");
+    expect(body.leg.registration).toBe("G-ZBKA");
+    expect(body.leg.icao24).toBe("400936");
+    expect(body.leg.livePosition?.altitudeFt).toBe(38000);
+    expect(body.leg.livePosition?.groundSpeedKts).toBe(465);
+    expect(body.warning).toMatch(/AirLabs/i);
+    expect(body.warning).toMatch(/ADSB\.lol/i);
+  });
+
+  it("uses AirLabs directly when only AIRLABS_API_KEY is configured", async () => {
+    delete process.env.AVIATIONSTACK_API_KEY;
+    process.env.AIRLABS_API_KEY = "only_airlabs_key";
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          response: {
+            flight_iata: "AA1",
+            flight_icao: "AAL1",
+            airline_iata: "AA",
+            dep_iata: "JFK",
+            arr_iata: "LAX",
+            dep_time_utc: "2026-12-23 13:00",
+            arr_time_utc: "2026-12-23 19:15",
+            status: "scheduled",
+          },
+        }),
+        { status: 200 }
+      )
+    );
+
+    const res = await GET(new NextRequest("http://localhost/api/flights?flight=AA1"));
+    expect(res.status).toBe(200);
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toContain("airlabs.co/api/v9/flight");
+    const body = (await res.json()) as { source: string; leg: { flightNumber: string } };
+    expect(body.source).toBe("airlabs");
+    expect(body.leg.flightNumber).toBe("AA1");
+  });
+
   it("returns stale cached data with warning when upstream returns 502 HTML", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
@@ -122,6 +244,7 @@ describe("/api/flights route", () => {
           { status: 200 }
         )
       )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ac: [] }), { status: 200 }))
       .mockResolvedValueOnce(new Response("<html>502 Bad Gateway</html>", { status: 502 }));
 
     const first = await GET(new NextRequest("http://localhost/api/flights?flight=BA117"));
@@ -133,7 +256,7 @@ describe("/api/flights route", () => {
 
     const second = await GET(new NextRequest("http://localhost/api/flights?flight=BA117"));
     expect(second.status).toBe(200);
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
     const body = (await second.json()) as { source: string; warning?: string };
     expect(body.source).toBe("aviationstack-stale");
     expect(body.warning).toMatch(/last fetched live data/i);

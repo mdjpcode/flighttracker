@@ -1,0 +1,189 @@
+import { fetchWithTimeout, safeReadJson } from "./http";
+import type { LivePosition } from "./types";
+
+const ADSBLOL_CACHE_TTL_MS = 30_000; // Conserve 500 req/day keyless (1,000/day adhoc) quota
+const MAX_CACHE_ENTRIES = 200;
+
+interface AdsbLolAircraft {
+  hex?: string;
+  flight?: string;
+  r?: string;
+  t?: string;
+  lat?: number;
+  lon?: number;
+  alt_baro?: number | string;
+  gs?: number;
+  track?: number;
+  baro_rate?: number;
+  seen_pos?: number;
+}
+
+interface AdsbLolResponse {
+  ac?: AdsbLolAircraft[];
+  now?: number;
+}
+
+export interface AdsbLolMatch {
+  livePosition: LivePosition;
+  icao24?: string;
+  registration?: string;
+  aircraftType?: string;
+  callsign?: string;
+}
+
+interface CacheEntry {
+  value: AdsbLolMatch | null;
+  expiresAt: number;
+}
+
+const cache = new Map<string, CacheEntry>();
+
+export function resetAdsbLolCache(): void {
+  cache.clear();
+}
+
+function pruneCache(nowMs: number): void {
+  for (const [key, entry] of cache.entries()) {
+    if (entry.expiresAt <= nowMs) {
+      cache.delete(key);
+    }
+  }
+  while (cache.size > MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+export function parseAdsbLolAircraft(
+  ac: AdsbLolAircraft | undefined,
+  nowMs: number = Date.now()
+): AdsbLolMatch | null {
+  if (!ac) return null;
+  if (
+    typeof ac.lat !== "number" ||
+    typeof ac.lon !== "number" ||
+    !Number.isFinite(ac.lat) ||
+    !Number.isFinite(ac.lon) ||
+    ac.lat < -90 ||
+    ac.lat > 90 ||
+    ac.lon < -180 ||
+    ac.lon > 180
+  ) {
+    return null;
+  }
+
+  const altitudeFt =
+    typeof ac.alt_baro === "number" && Number.isFinite(ac.alt_baro) && ac.alt_baro > 0
+      ? Math.round(ac.alt_baro)
+      : 0;
+  const groundSpeedKts =
+    typeof ac.gs === "number" && Number.isFinite(ac.gs) && ac.gs > 0
+      ? Math.round(ac.gs)
+      : 0;
+  const headingDeg =
+    typeof ac.track === "number" && Number.isFinite(ac.track)
+      ? Math.round(((ac.track % 360) + 360) % 360)
+      : 0;
+  const verticalRateFpm =
+    typeof ac.baro_rate === "number" && Number.isFinite(ac.baro_rate)
+      ? Math.round(ac.baro_rate)
+      : 0;
+
+  const icao24 =
+    typeof ac.hex === "string" && /^[0-9a-f]{6}$/i.test(ac.hex.trim())
+      ? ac.hex.trim().toUpperCase()
+      : undefined;
+
+  const seenOffsetMs =
+    typeof ac.seen_pos === "number" && Number.isFinite(ac.seen_pos) && ac.seen_pos >= 0
+      ? Math.round(ac.seen_pos * 1000)
+      : 0;
+
+  return {
+    livePosition: {
+      lat: ac.lat,
+      lon: ac.lon,
+      altitudeFt,
+      groundSpeedKts,
+      headingDeg,
+      verticalRateFpm,
+      updatedAtUtc: new Date(Math.max(0, nowMs - seenOffsetMs)).toISOString(),
+      source: "adsb.lol",
+      icao24,
+    },
+    icao24,
+    registration: ac.r?.trim().toUpperCase() || undefined,
+    aircraftType: ac.t?.trim().toUpperCase() || undefined,
+    callsign: ac.flight?.trim().toUpperCase() || undefined,
+  };
+}
+
+async function queryAdsbLol(path: string, cacheKey: string): Promise<AdsbLolMatch | null> {
+  const nowMs = Date.now();
+  const cached = cache.get(cacheKey);
+  if (cached && cached.expiresAt > nowMs) {
+    return cached.value;
+  }
+
+  const headers: Record<string, string> = {
+    "User-Agent": "AeroFlight3D/1.0 (https://github.com/mdjpcode/flighttracker)",
+  };
+  const apiKey = process.env.ADSBLOL_API_KEY?.trim();
+  if (apiKey) {
+    headers["x-api-key"] = apiKey;
+  }
+
+  try {
+    const res = await fetchWithTimeout(
+      `https://api.adsb.lol${path}`,
+      { headers, cache: "no-store" },
+      5000
+    );
+
+    if (!res.ok) {
+      cache.set(cacheKey, { value: null, expiresAt: nowMs + ADSBLOL_CACHE_TTL_MS });
+      pruneCache(nowMs);
+      return null;
+    }
+
+    const payload = await safeReadJson<AdsbLolResponse>(res);
+    const list = Array.isArray(payload?.ac) ? payload.ac : [];
+    const match =
+      list.map((item) => parseAdsbLolAircraft(item, nowMs)).find(Boolean) ?? null;
+
+    cache.set(cacheKey, { value: match, expiresAt: nowMs + ADSBLOL_CACHE_TTL_MS });
+    pruneCache(nowMs);
+    return match;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Look up live ADS-B telemetry on ADSB.lol (ODbL 1.0) by ICAO callsign,
+ * falling back to aircraft registration when available.
+ */
+export async function fetchAdsbLolPosition(identifiers: {
+  callsign?: string;
+  registration?: string;
+}): Promise<AdsbLolMatch | null> {
+  const cleanCallsign = identifiers.callsign?.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (cleanCallsign && /^[A-Z0-9]{3,8}$/.test(cleanCallsign)) {
+    const byCallsign = await queryAdsbLol(
+      `/v2/callsign/${encodeURIComponent(cleanCallsign)}`,
+      `cs:${cleanCallsign}`
+    );
+    if (byCallsign) return byCallsign;
+  }
+
+  const cleanReg = identifiers.registration?.trim().toUpperCase();
+  if (cleanReg && cleanReg !== "N/A" && /^[A-Z0-9-]{2,12}$/.test(cleanReg)) {
+    return queryAdsbLol(
+      `/v2/reg/${encodeURIComponent(cleanReg)}`,
+      `reg:${cleanReg}`
+    );
+  }
+
+  return null;
+}

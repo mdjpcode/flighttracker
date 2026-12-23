@@ -84,6 +84,9 @@ function sanitizeLivePosition(raw: unknown): LivePosition | undefined {
     return undefined;
   }
 
+  const validPositionSources = new Set(["aviationstack", "airlabs", "adsb.lol"]);
+  const rawSource = typeof obj.source === "string" ? obj.source : undefined;
+
   return {
     lat: obj.lat,
     lon: obj.lon,
@@ -106,6 +109,14 @@ function sanitizeLivePosition(raw: unknown): LivePosition | undefined {
     updatedAtUtc: isValidIsoTimestamp(obj.updatedAtUtc)
       ? new Date(obj.updatedAtUtc).toISOString()
       : new Date().toISOString(),
+    source:
+      rawSource && validPositionSources.has(rawSource)
+        ? (rawSource as LivePosition["source"])
+        : undefined,
+    icao24:
+      typeof obj.icao24 === "string" && /^[0-9a-f]{6}$/i.test(obj.icao24.trim())
+        ? obj.icao24.trim().toUpperCase()
+        : undefined,
   };
 }
 
@@ -130,6 +141,7 @@ function sanitizeLeg(raw: unknown): FlightLeg | null {
 
   const statusRaw = typeof obj.status === "string" ? (obj.status as FlightStatus) : "scheduled";
   const status: FlightStatus = VALID_STATUSES.has(statusRaw) ? statusRaw : "scheduled";
+  const rawDataSource = typeof obj.dataSource === "string" ? obj.dataSource : undefined;
 
   return {
     id: obj.id,
@@ -138,6 +150,10 @@ function sanitizeLeg(raw: unknown): FlightLeg | null {
     airline: typeof obj.airline === "string" ? obj.airline : "Commercial Airline",
     aircraft: typeof obj.aircraft === "string" ? obj.aircraft : "Commercial Aircraft",
     registration: typeof obj.registration === "string" ? obj.registration : "N/A",
+    icao24:
+      typeof obj.icao24 === "string" && /^[0-9a-f]{6}$/i.test(obj.icao24.trim())
+        ? obj.icao24.trim().toUpperCase()
+        : undefined,
     originIata: obj.originIata.trim().toUpperCase(),
     destinationIata: obj.destinationIata.trim().toUpperCase(),
     originTimezone:
@@ -179,6 +195,10 @@ function sanitizeLeg(raw: unknown): FlightLeg | null {
         ? obj.cruiseSpeedKts
         : 480,
     livePosition: sanitizeLivePosition(obj.livePosition),
+    dataSource:
+      rawDataSource === "aviationstack" || rawDataSource === "airlabs"
+        ? rawDataSource
+        : undefined,
     lastUpdatedUtc: isValidIsoTimestamp(obj.lastUpdatedUtc)
       ? new Date(obj.lastUpdatedUtc).toISOString()
       : undefined,

@@ -30,6 +30,9 @@ export interface Airport {
   transferNote: string;
 }
 
+export type LivePositionSource = "aviationstack" | "airlabs" | "adsb.lol";
+export type FlightDataSource = "aviationstack" | "airlabs";
+
 export interface LivePosition {
   lat: number;
   lon: number;
@@ -38,6 +41,8 @@ export interface LivePosition {
   headingDeg: number;
   verticalRateFpm: number;
   updatedAtUtc: string;
+  source?: LivePositionSource;
+  icao24?: string;
 }
 
 export interface FlightLeg {
@@ -47,6 +52,7 @@ export interface FlightLeg {
   airline: string;
   aircraft: string;
   registration: string;
+  icao24?: string;
   originIata: string;
   destinationIata: string;
   originTimezone?: string;
@@ -66,8 +72,9 @@ export interface FlightLeg {
   delayMinutes: number;
   cruiseAltitudeFt: number;
   cruiseSpeedKts: number;
-  /** Real-time telemetry when provided by AviationStack live feed. */
+  /** Real-time telemetry when provided by AviationStack, AirLabs, or ADSB.lol. */
   livePosition?: LivePosition;
+  dataSource?: FlightDataSource;
   lastUpdatedUtc?: string;
 }
 
@@ -135,6 +142,38 @@ export interface LiveAircraft {
   headingDeg: number;
   verticalRateFpm: number;
   onGround: boolean;
+  registration?: string;
+  aircraftType?: string;
+}
+
+export interface AircraftPhoto {
+  thumbnailSrc: string;
+  largeSrc: string;
+  link: string;
+  photographer: string;
+}
+
+export interface AircraftRouteInfo {
+  callsign: string;
+  airlineName?: string;
+  originIata?: string;
+  originIcao?: string;
+  originName?: string;
+  destIata?: string;
+  destIcao?: string;
+  destName?: string;
+}
+
+export interface AircraftEnrichment {
+  hex?: string;
+  registration?: string;
+  manufacturer?: string;
+  typeName?: string;
+  icaoType?: string;
+  owner?: string;
+  photo: AircraftPhoto | null;
+  route: AircraftRouteInfo | null;
+  routeChecked: boolean;
 }
 
 export type FlightCategory = "VFR" | "MVFR" | "IFR" | "LIFR";
@@ -152,6 +191,38 @@ export interface AirportWeather {
   condition: string;
   observedAt: string;
   source: "noaa";
+  tafRaw?: string;
+  tafValidFrom?: string;
+  tafValidTo?: string;
+}
+
+export interface AirspaceHazard {
+  id: string;
+  hazard: string;
+  severity?: string;
+  fir?: string;
+  minAltFt: number | null;
+  maxAltFt: number | null;
+  validFrom?: string;
+  validTo?: string;
+  rawText: string;
+  /** Array of polygons, each an array of [lon, lat] WGS84 coordinate pairs. */
+  polygons: Array<Array<[number, number]>>;
+}
+
+export type DisruptionType = "ground_stop" | "ground_delay" | "closure" | "other";
+
+export interface AirportDisruption {
+  airport: string;
+  type: DisruptionType;
+  headline: string;
+  reason: string;
+  avgDelayMinutes?: number;
+  maxDelayMinutes?: number;
+  endTimeText?: string;
+  active: boolean;
+  partialRestriction?: boolean;
+  updatedAt: string;
 }
 
 export interface RadarFrame {
@@ -162,6 +233,8 @@ export interface RadarFrame {
 
 export interface HealthStatus {
   aviationStackConfigured: boolean;
+  airLabsConfigured: boolean;
+  adsbLolKeyConfigured: boolean;
   openSkyAuthConfigured: boolean;
   cesiumIonConfigured: boolean;
   timestamp: string;

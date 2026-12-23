@@ -1,3 +1,5 @@
+import { fetchAdsbLolPosition, resetAdsbLolCache } from "@/lib/adsbLol";
+import { classifyAirLabsError, mapAirLabsToLeg, type AirLabsFlightItem } from "@/lib/airLabs";
 import { lookupAirportServer } from "@/lib/airportLookup";
 import {
   classifyAviationStackError,
@@ -7,23 +9,33 @@ import {
   type AviationStackFlightItem,
 } from "@/lib/aviationStack";
 import { fetchWithTimeout, safeReadJson, sanitizeErrorMessage } from "@/lib/http";
-import type { FlightLeg } from "@/lib/types";
+import type { FlightDataSource, FlightLeg } from "@/lib/types";
 
 const CACHE_TTL_MS = 10 * 60_000; // 10 minutes to conserve free-tier quota
-const REFRESH_COOLDOWN_MS = 60_000; // Avoid burning quota on rapid manual refreshes
+const REFRESH_COOLDOWN_MS = 60_000; // Avoid burning schedule quota on rapid manual refreshes
 const MAX_CACHE_ENTRIES = 200;
 
 interface CacheEntry {
   leg: FlightLeg;
+  provider: FlightDataSource;
   fetchedAt: number;
   expiresAt: number;
 }
+
+export type FlightLookupSource =
+  | "aviationstack"
+  | "aviationstack-cache"
+  | "aviationstack-stale"
+  | "airlabs"
+  | "airlabs-cache"
+  | "airlabs-stale";
 
 export interface FlightLookupResult {
   status: number;
   body: {
     leg?: FlightLeg;
-    source?: "aviationstack" | "aviationstack-cache" | "aviationstack-stale";
+    source?: FlightLookupSource;
+    livePositionSource?: "aviationstack" | "airlabs" | "adsb.lol";
     cachedAt?: string;
     warning?: string;
     error?: string;
@@ -35,12 +47,18 @@ interface AviationStackResponse {
   error?: { code?: string; message?: string };
 }
 
+interface AirLabsResponse {
+  response?: AirLabsFlightItem | null;
+  error?: { code?: string; message?: string };
+}
+
 const flightCache = new Map<string, CacheEntry>();
 const inflightRequests = new Map<string, Promise<FlightLookupResult>>();
 
 export function resetFlightsCache(): void {
   flightCache.clear();
   inflightRequests.clear();
+  resetAdsbLolCache();
 }
 
 function pruneCache(nowMs: number): void {
@@ -54,6 +72,46 @@ function pruneCache(nowMs: number): void {
     if (oldestKey === undefined) break;
     flightCache.delete(oldestKey);
   }
+}
+
+async function enrichLegWithAdsbLol(leg: FlightLeg): Promise<{ leg: FlightLeg; enriched: boolean }> {
+  if (leg.status !== "in_flight") {
+    return { leg, enriched: false };
+  }
+  // Keep AviationStack/AirLabs live positions if they are already present and fresh (< 2 min)
+  if (leg.livePosition && leg.livePosition.source !== "adsb.lol") {
+    const ageMs = Date.now() - new Date(leg.livePosition.updatedAtUtc).getTime();
+    if (Number.isFinite(ageMs) && ageMs < 2 * 60_000) {
+      return { leg, enriched: false };
+    }
+  }
+
+  const adsb = await fetchAdsbLolPosition({
+    callsign: leg.callsign,
+    registration: leg.registration,
+  });
+  if (!adsb) {
+    return { leg, enriched: false };
+  }
+
+  return {
+    enriched: true,
+    leg: {
+      ...leg,
+      icao24: leg.icao24 ?? adsb.icao24,
+      registration:
+        leg.registration === "N/A" && adsb.registration
+          ? adsb.registration
+          : leg.registration,
+      aircraft:
+        leg.aircraft === "Commercial Aircraft" && adsb.aircraftType
+          ? adsb.aircraftType
+          : leg.aircraft,
+      cruiseAltitudeFt: adsb.livePosition.altitudeFt || leg.cruiseAltitudeFt,
+      cruiseSpeedKts: adsb.livePosition.groundSpeedKts || leg.cruiseSpeedKts,
+      livePosition: adsb.livePosition,
+    },
+  };
 }
 
 export async function lookupLiveFlight(
@@ -81,32 +139,46 @@ export async function lookupLiveFlight(
       (!forceRefresh && cached.expiresAt > nowMs) ||
       (forceRefresh && ageMs < REFRESH_COOLDOWN_MS)
     ) {
+      let leg = cached.leg;
+      let warning: string | undefined;
+      let adsbUpdated = false;
+
+      if (leg.status === "in_flight") {
+        const result = await enrichLegWithAdsbLol(leg);
+        leg = result.leg;
+        adsbUpdated = result.enriched;
+        if (adsbUpdated) {
+          flightCache.set(cacheKey, { ...cached, leg });
+        }
+      }
+
+      if (forceRefresh && ageMs < REFRESH_COOLDOWN_MS) {
+        warning = adsbUpdated
+          ? `Schedule cached (${Math.max(1, Math.round(ageMs / 1000))}s old); live GPS refreshed from ADSB.lol.`
+          : `Using cached live data from ${Math.max(1, Math.round(ageMs / 1000))}s ago to protect API quota.`;
+      }
+
       return {
         status: 200,
         body: {
-          leg: cached.leg,
-          source: "aviationstack-cache",
+          leg,
+          source: `${cached.provider}-cache`,
+          ...(leg.livePosition?.source ? { livePositionSource: leg.livePosition.source } : {}),
           cachedAt: new Date(cached.fetchedAt).toISOString(),
-          ...(forceRefresh && ageMs < REFRESH_COOLDOWN_MS
-            ? {
-                warning: `Using cached live data from ${Math.max(
-                  1,
-                  Math.round(ageMs / 1000)
-                )}s ago to protect API quota.`,
-              }
-            : {}),
+          ...(warning ? { warning } : {}),
         },
       };
     }
   }
 
-  const apiKey = process.env.AVIATIONSTACK_API_KEY?.trim();
-  if (!apiKey) {
+  const aviationStackKey = process.env.AVIATIONSTACK_API_KEY?.trim();
+  const airLabsKey = process.env.AIRLABS_API_KEY?.trim();
+  if (!aviationStackKey && !airLabsKey) {
     return {
       status: 503,
       body: {
         error:
-          "AVIATIONSTACK_API_KEY is not configured on the server. Add it to Vercel Environment Variables (or .env.local) and redeploy.",
+          "Neither AVIATIONSTACK_API_KEY nor AIRLABS_API_KEY is configured on the server. Add one to Vercel Environment Variables (or .env.local) and redeploy.",
       },
     };
   }
@@ -116,13 +188,14 @@ export async function lookupLiveFlight(
     return existingInflight;
   }
 
-  const promise = fetchFlightFromAviationStack(
-    parsed.param,
-    parsed.value,
+  const promise = resolveFlightAcrossProviders({
+    param: parsed.param,
+    value: parsed.value,
     cacheKey,
-    apiKey,
-    cached
-  );
+    aviationStackKey,
+    airLabsKey,
+    staleEntry: cached,
+  });
   inflightRequests.set(cacheKey, promise);
 
   try {
@@ -132,20 +205,26 @@ export async function lookupLiveFlight(
   }
 }
 
-async function fetchFlightFromAviationStack(
-  param: "flight_iata" | "flight_icao",
-  value: string,
-  cacheKey: string,
-  apiKey: string,
-  staleEntry?: CacheEntry
-): Promise<FlightLookupResult> {
+async function resolveFlightAcrossProviders(args: {
+  param: "flight_iata" | "flight_icao";
+  value: string;
+  cacheKey: string;
+  aviationStackKey?: string;
+  airLabsKey?: string;
+  staleEntry?: CacheEntry;
+}): Promise<FlightLookupResult> {
+  const { param, value, cacheKey, aviationStackKey, airLabsKey, staleEntry } = args;
+
   const tryStaleFallback = (status: number, message: string): FlightLookupResult => {
     if (staleEntry) {
       return {
         status: 200,
         body: {
           leg: staleEntry.leg,
-          source: "aviationstack-stale",
+          source: `${staleEntry.provider}-stale`,
+          ...(staleEntry.leg.livePosition?.source
+            ? { livePositionSource: staleEntry.leg.livePosition.source }
+            : {}),
           cachedAt: new Date(staleEntry.fetchedAt).toISOString(),
           warning: `${message} Showing last fetched live data from ${new Date(
             staleEntry.fetchedAt
@@ -156,6 +235,101 @@ async function fetchFlightFromAviationStack(
     return { status, body: { error: message } };
   };
 
+  let primaryError: { status: number; message: string } | null = null;
+
+  if (aviationStackKey) {
+    const asResult = await fetchFromAviationStack(param, value, aviationStackKey);
+    if (asResult.ok) {
+      return finalizeSuccess(cacheKey, "aviationstack", asResult.leg, asResult.warnings);
+    }
+    primaryError = { status: asResult.status, message: asResult.message };
+    // Only fall back to AirLabs if configured; keep explicit 4xx validation errors otherwise
+    if (!airLabsKey) {
+      if (asResult.status === 429 || asResult.status >= 500) {
+        return tryStaleFallback(asResult.status, asResult.message);
+      }
+      return { status: asResult.status, body: { error: asResult.message } };
+    }
+  }
+
+  if (airLabsKey) {
+    const alResult = await fetchFromAirLabs(param, value, airLabsKey);
+    if (alResult.ok) {
+      const warnings = primaryError
+        ? [
+            `AviationStack unavailable (${primaryError.message}); served via AirLabs.`,
+            ...alResult.warnings,
+          ]
+        : alResult.warnings;
+      return finalizeSuccess(cacheKey, "airlabs", alResult.leg, warnings);
+    }
+
+    if (alResult.status === 429 || alResult.status >= 500) {
+      return tryStaleFallback(alResult.status, alResult.message);
+    }
+    return {
+      status: alResult.status,
+      body: {
+        error: primaryError
+          ? `${primaryError.message} AirLabs fallback also failed: ${alResult.message}`
+          : alResult.message,
+      },
+    };
+  }
+
+  return tryStaleFallback(
+    primaryError?.status ?? 502,
+    primaryError?.message ?? "No flight provider returned valid data."
+  );
+}
+
+async function finalizeSuccess(
+  cacheKey: string,
+  provider: FlightDataSource,
+  initialLeg: FlightLeg,
+  initialWarnings: string[]
+): Promise<FlightLookupResult> {
+  const { leg, enriched } = await enrichLegWithAdsbLol(initialLeg);
+  const nowMs = Date.now();
+
+  flightCache.set(cacheKey, {
+    leg,
+    provider,
+    fetchedAt: nowMs,
+    expiresAt: nowMs + CACHE_TTL_MS,
+  });
+  pruneCache(nowMs);
+
+  const warnings = [...initialWarnings];
+  if (leg.status === "in_flight" && !leg.livePosition) {
+    warnings.push(
+      `No live GPS position from ${provider === "airlabs" ? "AirLabs" : "AviationStack"} or ADSB.lol yet; showing schedule-based progress.`
+    );
+  } else if (enriched) {
+    warnings.push("Live 3D position enriched via ADSB.lol (ODbL 1.0).");
+  }
+
+  return {
+    status: 200,
+    body: {
+      leg,
+      source: provider,
+      ...(leg.livePosition?.source ? { livePositionSource: leg.livePosition.source } : {}),
+      cachedAt: new Date(nowMs).toISOString(),
+      ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
+    },
+  };
+}
+
+type ProviderResult =
+  | { ok: true; leg: FlightLeg; warnings: string[] }
+  | { ok: false; status: number; message: string };
+
+async function fetchFromAviationStack(
+  param: "flight_iata" | "flight_icao",
+  value: string,
+  apiKey: string
+): Promise<ProviderResult> {
   try {
     const url = `https://api.aviationstack.com/v1/flights?access_key=${encodeURIComponent(
       apiKey
@@ -178,22 +352,20 @@ async function fetchFlightFromAviationStack(
         payload.error.message ? sanitizeErrorMessage(payload.error.message) : undefined,
         res.status
       );
-      if (mapped.status === 429 || mapped.status >= 500) {
-        return tryStaleFallback(mapped.status, mapped.message);
-      }
-      return { status: mapped.status, body: { error: mapped.message } };
+      return { ok: false, status: mapped.status, message: mapped.message };
     }
 
     if (!res.ok) {
       const mapped = classifyAviationStackError(undefined, undefined, res.status);
-      return tryStaleFallback(mapped.status, mapped.message);
+      return { ok: false, status: mapped.status, message: mapped.message };
     }
 
     if (!payload || !Array.isArray(payload.data)) {
-      return tryStaleFallback(
-        502,
-        "AviationStack returned an unexpected non-JSON or empty response."
-      );
+      return {
+        ok: false,
+        status: 502,
+        message: "AviationStack returned an unexpected non-JSON or empty response.",
+      };
     }
 
     if (payload.data.length === 0) {
@@ -202,18 +374,18 @@ async function fetchFlightFromAviationStack(
           ? " Verify the 2-letter airline code (e.g. U2 for easyJet, FR for Ryanair, BA for British Airways)."
           : " Try the passenger IATA code (e.g. U2801 instead of EZY801).";
       return {
+        ok: false,
         status: 404,
-        body: { error: `No active or scheduled flight found for ${value}.${hint}` },
+        message: `No active or scheduled flight found for ${value}.${hint}`,
       };
     }
 
     const best = selectBestFlightCandidate(payload.data);
     if (!best) {
       return {
+        ok: false,
         status: 422,
-        body: {
-          error: `Found ${payload.data.length} record(s) for ${value}, but none contained both airport codes and schedule times.`,
-        },
+        message: `Found ${payload.data.length} record(s) for ${value}, but none contained both airport codes and schedule times.`,
       };
     }
 
@@ -233,19 +405,11 @@ async function fetchFlightFromAviationStack(
 
     if (!leg) {
       return {
+        ok: false,
         status: 422,
-        body: {
-          error: `Flight ${value} is missing valid origin/destination codes or departure/arrival timestamps.`,
-        },
+        message: `Flight ${value} is missing valid origin/destination codes or departure/arrival timestamps.`,
       };
     }
-
-    flightCache.set(cacheKey, {
-      leg,
-      fetchedAt: nowMs,
-      expiresAt: nowMs + CACHE_TTL_MS,
-    });
-    pruneCache(nowMs);
 
     const warnings: string[] = [];
     if (!originAirport || !destinationAirport) {
@@ -257,24 +421,102 @@ async function fetchFlightFromAviationStack(
         `Coordinates unavailable for ${missing.join(", ")}; 3D route arc cannot be drawn for this leg.`
       );
     }
-    if (leg.status === "in_flight" && !leg.livePosition) {
+
+    return { ok: true, leg, warnings };
+  } catch (error) {
+    const rawMsg = error instanceof Error ? error.message : "Unknown AviationStack error";
+    return {
+      ok: false,
+      status: 502,
+      message: `Failed to fetch live flight data (${sanitizeErrorMessage(rawMsg)}).`,
+    };
+  }
+}
+
+async function fetchFromAirLabs(
+  param: "flight_iata" | "flight_icao",
+  value: string,
+  apiKey: string
+): Promise<ProviderResult> {
+  try {
+    const url = `https://airlabs.co/api/v9/flight?${param}=${encodeURIComponent(
+      value
+    )}&api_key=${encodeURIComponent(apiKey)}`;
+
+    const res = await fetchWithTimeout(
+      url,
+      {
+        headers: { "User-Agent": "AeroFlight3D/1.0" },
+        cache: "no-store",
+      },
+      8000
+    );
+
+    const payload = await safeReadJson<AirLabsResponse>(res);
+
+    if (payload?.error) {
+      const mapped = classifyAirLabsError(
+        payload.error.code,
+        payload.error.message ? sanitizeErrorMessage(payload.error.message) : undefined,
+        res.status
+      );
+      return { ok: false, status: mapped.status, message: mapped.message };
+    }
+
+    if (!res.ok) {
+      const mapped = classifyAirLabsError(undefined, undefined, res.status);
+      return { ok: false, status: mapped.status, message: mapped.message };
+    }
+
+    const item = payload?.response;
+    if (!item || typeof item !== "object") {
+      return {
+        ok: false,
+        status: 404,
+        message: `No active or scheduled flight found for ${value} in AirLabs.`,
+      };
+    }
+
+    const originCode = item.dep_iata?.trim().toUpperCase() ?? "";
+    const destCode = item.arr_iata?.trim().toUpperCase() ?? "";
+    const [originAirport, destinationAirport] = await Promise.all([
+      lookupAirportServer(originCode),
+      lookupAirportServer(destCode),
+    ]);
+
+    const nowMs = Date.now();
+    const leg = mapAirLabsToLeg(item, {
+      nowMs,
+      originAirport,
+      destinationAirport,
+    });
+
+    if (!leg) {
+      return {
+        ok: false,
+        status: 422,
+        message: `AirLabs returned flight ${value}, but origin/destination codes or timestamps were missing.`,
+      };
+    }
+
+    const warnings: string[] = [];
+    if (!originAirport || !destinationAirport) {
+      const missing = [
+        !originAirport ? originCode : null,
+        !destinationAirport ? destCode : null,
+      ].filter(Boolean);
       warnings.push(
-        "AviationStack returned no live GPS position for this flight yet; showing schedule-based progress."
+        `Coordinates unavailable for ${missing.join(", ")}; 3D route arc cannot be drawn for this leg.`
       );
     }
 
-    return {
-      status: 200,
-      body: {
-        leg,
-        source: "aviationstack",
-        cachedAt: new Date(nowMs).toISOString(),
-        ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
-      },
-    };
+    return { ok: true, leg, warnings };
   } catch (error) {
-    const rawMsg = error instanceof Error ? error.message : "Unknown AviationStack error";
-    const safeMsg = sanitizeErrorMessage(rawMsg);
-    return tryStaleFallback(502, `Failed to fetch live flight data (${safeMsg}).`);
+    const rawMsg = error instanceof Error ? error.message : "Unknown AirLabs error";
+    return {
+      ok: false,
+      status: 502,
+      message: `Failed to fetch AirLabs flight data (${sanitizeErrorMessage(rawMsg)}).`,
+    };
   }
 }

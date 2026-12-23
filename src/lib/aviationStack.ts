@@ -370,6 +370,7 @@ export function mapAviationStackToLeg(
       updatedAtUtc:
         parseAviationStackTimeToUtc(item.live?.updated) ??
         new Date(nowMs).toISOString(),
+      source: "aviationstack",
     };
   }
 
@@ -407,6 +408,7 @@ export function mapAviationStackToLeg(
     cruiseAltitudeFt: livePosition?.altitudeFt || 37000,
     cruiseSpeedKts: livePosition?.groundSpeedKts || 480,
     livePosition,
+    dataSource: "aviationstack",
     lastUpdatedUtc: new Date(nowMs).toISOString(),
   };
 }

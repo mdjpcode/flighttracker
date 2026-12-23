@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { resolveAirport } from "@/lib/airports";
 import type {
+  AirportDisruption,
   ComputedLeg,
   ConnectionAssessment,
   ConnectionRiskLevel,
@@ -34,6 +35,8 @@ interface JourneyPanelProps {
   onSelectLeg: (legId: string) => void;
   onOpenAddModal: () => void;
   aviationStackConfigured?: boolean;
+  flightsConfigured?: boolean;
+  disruptions?: AirportDisruption[];
 }
 
 const RISK_STYLES: Record<
@@ -159,7 +162,10 @@ export default function JourneyPanel({
   onSelectLeg,
   onOpenAddModal,
   aviationStackConfigured = true,
+  flightsConfigured,
+  disruptions = [],
 }: JourneyPanelProps) {
+  const isProviderConfigured = flightsConfigured ?? aviationStackConfigured;
   const currentJourney =
     journeys.find((j) => j.id === selectedJourneyId) ?? null;
 
@@ -174,14 +180,15 @@ export default function JourneyPanel({
             No Live Journey Tracked
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-slate-400">
-            Add real flight numbers (e.g. BA117, U2801, AA1) via AviationStack to
-            track an end-to-end trip and monitor connection risk live.
+            Add real flight numbers (e.g. BA117, U2801, AA1) via AviationStack or
+            AirLabs to track an end-to-end trip and monitor connection risk live.
           </p>
         </div>
-        {!aviationStackConfigured && (
+        {!isProviderConfigured && (
           <div className="w-full rounded-lg border border-amber-500/35 bg-amber-950/40 px-3 py-2 text-[11px] text-amber-200">
             Setup needed: add <span className="font-mono font-semibold">AVIATIONSTACK_API_KEY</span>{" "}
-            in Vercel Environment Variables and redeploy.
+            or <span className="font-mono font-semibold">AIRLABS_API_KEY</span> in Vercel
+            Environment Variables and redeploy.
           </div>
         )}
         <button
@@ -266,6 +273,41 @@ export default function JourneyPanel({
               </button>
             );
           })}
+        </div>
+      )}
+
+      {/* Active FAA NAS Status Alerts (US Airports) */}
+      {disruptions.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          {disruptions.map((d, idx) => (
+            <div
+              key={`${d.airport}-${d.type}-${idx}`}
+              className={`rounded-xl border px-3 py-2 text-xs ${
+                d.type === "ground_stop" || (d.type === "closure" && !d.partialRestriction)
+                  ? "border-rose-500/40 bg-rose-950/35 text-rose-200"
+                  : "border-amber-500/35 bg-amber-950/30 text-amber-200"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-bold uppercase tracking-wide text-[11px]">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  {d.headline}
+                </span>
+                {d.avgDelayMinutes !== undefined && (
+                  <span className="shrink-0 font-mono text-[10px] font-semibold tabular-nums">
+                    avg {d.avgDelayMinutes}m{d.maxDelayMinutes ? ` / max ${d.maxDelayMinutes}m` : ""}
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-[11px] leading-snug opacity-90">
+                {d.reason}
+                {d.endTimeText ? ` · Until ${d.endTimeText}` : ""}
+              </p>
+              <p className="mt-1 text-[9px] opacity-65">
+                Source: FAA NAS Status (nasstatus.faa.gov)
+              </p>
+            </div>
+          ))}
         </div>
       )}
 
@@ -441,7 +483,14 @@ export default function JourneyPanel({
                     </div>
                     <div className="mt-1 flex justify-between text-[10px] text-slate-400 tabular-nums">
                       <span>
-                        {leg.airline} · {leg.livePosition ? "Live GPS" : "Schedule Est."}
+                        {leg.airline} ·{" "}
+                        {leg.livePosition
+                          ? leg.livePosition.source === "adsb.lol"
+                            ? "Live ADSB.lol"
+                            : leg.livePosition.source === "airlabs"
+                              ? "Live AirLabs"
+                              : "Live GPS"
+                          : "Schedule Est."}
                       </span>
                       <span>
                         {Math.round(leg.progress * 100)}% ·{" "}
