@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { isValidIsoTimestamp, sanitizeSavedJourneys } from "../storage";
+
+describe("storage sanitization", () => {
+  it("validates ISO timestamps strictly", () => {
+    expect(isValidIsoTimestamp("2026-12-23T12:00:00.000Z")).toBe(true);
+    expect(isValidIsoTimestamp("not-a-date")).toBe(false);
+    expect(isValidIsoTimestamp("")).toBe(false);
+    expect(isValidIsoTimestamp(null)).toBe(false);
+  });
+
+  it("drops corrupt journeys and invalid legs while preserving valid trips", () => {
+    const result = sanitizeSavedJourneys([
+      null,
+      { id: "broken-no-legs" },
+      {
+        id: "j-1",
+        travelerName: "Alex",
+        legs: [
+          {
+            id: "bad-leg",
+            flightNumber: "BA117",
+            originIata: "LHR",
+            destinationIata: "JFK",
+            scheduledDepartureUtc: "invalid",
+            scheduledArrivalUtc: "2026-12-23T16:10:00.000Z",
+          },
+          {
+            id: "good-leg",
+            flightNumber: "ba117",
+            originIata: "lhr",
+            destinationIata: "jfk",
+            scheduledDepartureUtc: "2026-12-23T08:30:00.000Z",
+            scheduledArrivalUtc: "2026-12-23T16:10:00.000Z",
+            status: "bogus_status",
+            delayMinutes: -10,
+            livePosition: {
+              lat: 999, // invalid coordinate -> dropped
+              lon: -20,
+            },
+          },
+        ],
+      },
+    ]);
+
+    expect(result).toHaveLength(1);
+    expect(result[0].id).toBe("j-1");
+    expect(result[0].legs).toHaveLength(1);
+    expect(result[0].legs[0].flightNumber).toBe("BA117");
+    expect(result[0].legs[0].originIata).toBe("LHR");
+    expect(result[0].legs[0].status).toBe("scheduled");
+    expect(result[0].legs[0].delayMinutes).toBe(0);
+    expect(result[0].legs[0].livePosition).toBeUndefined();
+  });
+
+  it("returns empty array for non-array input", () => {
+    expect(sanitizeSavedJourneys(undefined)).toEqual([]);
+    expect(sanitizeSavedJourneys({})).toEqual([]);
+    expect(sanitizeSavedJourneys("corrupt")).toEqual([]);
+  });
+});

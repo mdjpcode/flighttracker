@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AIRPORTS } from "@/lib/airports";
+import { fetchWithTimeout, safeReadJson, sanitizeErrorMessage } from "@/lib/http";
 import type { AirportWeather, FlightCategory } from "@/lib/types";
 
 const ICAO_PATTERN = /^[A-Z0-9]{4}$/;
@@ -69,25 +70,28 @@ export async function GET(request: NextRequest) {
   );
 
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-
     const noaaUrl = `https://aviationweather.gov/api/data/metar?ids=${encodeURIComponent(
       uniqueIds.join(",")
     )}&format=json`;
 
-    const res = await fetch(noaaUrl, {
-      signal: controller.signal,
-      headers: { "User-Agent": "AeroFlight3D/1.0" },
-      next: { revalidate: 180 },
-    });
-    clearTimeout(timeout);
+    const res = await fetchWithTimeout(
+      noaaUrl,
+      {
+        headers: { "User-Agent": "AeroFlight3D/1.0" },
+        next: { revalidate: 180 },
+      },
+      6000
+    );
+
+    if (res.status === 204) {
+      return NextResponse.json({ weather: [] });
+    }
 
     if (!res.ok) {
       throw new Error(`NOAA METAR API returned HTTP ${res.status}`);
     }
 
-    const payload = (await res.json()) as unknown;
+    const payload = await safeReadJson<unknown>(res);
     const items = Array.isArray(payload) ? (payload as NoaaMetarItem[]) : [];
 
     const weather: AirportWeather[] = [];
@@ -98,10 +102,22 @@ export async function GET(request: NextRequest) {
         icao,
         iata: icaoToIata.get(icao),
         rawMetar: item.rawOb ?? `${icao} METAR`,
-        tempC: typeof item.temp === "number" ? Math.round(item.temp) : null,
-        windDirDeg: typeof item.wdir === "number" ? item.wdir : null,
-        windSpeedKts: typeof item.wspd === "number" ? item.wspd : null,
-        windGustKts: typeof item.wgst === "number" ? item.wgst : null,
+        tempC:
+          typeof item.temp === "number" && Number.isFinite(item.temp)
+            ? Math.round(item.temp)
+            : null,
+        windDirDeg:
+          typeof item.wdir === "number" && Number.isFinite(item.wdir)
+            ? item.wdir
+            : null,
+        windSpeedKts:
+          typeof item.wspd === "number" && Number.isFinite(item.wspd)
+            ? item.wspd
+            : null,
+        windGustKts:
+          typeof item.wgst === "number" && Number.isFinite(item.wgst)
+            ? item.wgst
+            : null,
         visibilitySm: item.visib !== undefined ? String(item.visib) : null,
         flightCategory: normalizeFlightCategory(item.fltCat),
         condition: describeCondition(item),
@@ -112,7 +128,9 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ weather });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unknown weather error";
+    const message = sanitizeErrorMessage(
+      error instanceof Error ? error.message : "Unknown weather error"
+    );
     return NextResponse.json(
       {
         weather: [],

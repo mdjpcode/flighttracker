@@ -19,6 +19,8 @@ export interface Airport {
   name: string;
   city: string;
   country: string;
+  countryCode?: string;
+  timezone?: string;
   lat: number;
   lon: number;
   elevationFt: number;
@@ -47,6 +49,11 @@ export interface FlightLeg {
   registration: string;
   originIata: string;
   destinationIata: string;
+  originTimezone?: string;
+  destinationTimezone?: string;
+  originAirport?: Airport;
+  destinationAirport?: Airport;
+  flightDate?: string;
   scheduledDepartureUtc: string;
   scheduledArrivalUtc: string;
   estimatedDepartureUtc?: string;
@@ -76,6 +83,8 @@ export interface ConnectionAssessment {
   fromLegId: string;
   toLegId: string;
   airportIata: string;
+  toAirportIata?: string;
+  airportChange: boolean;
   scheduledLayoverMinutes: number;
   effectiveBufferMinutes: number;
   minimumConnectionMinutes: number;
@@ -149,4 +158,11 @@ export interface RadarFrame {
   time: number;
   path: string;
   tileUrlTemplate: string;
+}
+
+export interface HealthStatus {
+  aviationStackConfigured: boolean;
+  openSkyAuthConfigured: boolean;
+  cesiumIonConfigured: boolean;
+  timestamp: string;
 }

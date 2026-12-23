@@ -11,6 +11,7 @@
     "postinstall": "node scripts/copy-cesium.mjs"
   },
   "dependencies": {
+    "airport-data-js": "^4.1.2",
     "cesium": "^1.148.1",
     "lucide-react": "^1.91.0",
     "next": "16.5.1",

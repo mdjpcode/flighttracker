@@ -12,6 +12,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
+import { resolveAirport } from "@/lib/airports";
 import type {
   ComputedLeg,
   ConnectionAssessment,
@@ -32,6 +33,7 @@ interface JourneyPanelProps {
   activeLegId: string;
   onSelectLeg: (legId: string) => void;
   onOpenAddModal: () => void;
+  aviationStackConfigured?: boolean;
 }
 
 const RISK_STYLES: Record<
@@ -80,13 +82,49 @@ function RiskIcon({ level }: { level: ConnectionRiskLevel }) {
   return <XCircle className="h-4 w-4 shrink-0 text-rose-400" />;
 }
 
-function formatUtcTime(iso: string): string {
+function formatAirportTime(
+  iso: string,
+  timeZone?: string
+): { time: string; date: string; tzLabel: string } {
   const date = new Date(iso);
-  return date.toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "UTC",
-  });
+  if (Number.isNaN(date.getTime())) {
+    return { time: "--:--", date: "", tzLabel: "UTC" };
+  }
+
+  const effectiveTz = timeZone || "UTC";
+  try {
+    const time = date.toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: effectiveTz,
+    });
+    const dateStr = date.toLocaleDateString("en-GB", {
+      day: "2-digit",
+      month: "short",
+      timeZone: effectiveTz,
+    });
+    const tzParts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: effectiveTz,
+      timeZoneName: "short",
+    }).formatToParts(date);
+    const tzLabel =
+      tzParts.find((p) => p.type === "timeZoneName")?.value ?? effectiveTz;
+    return { time, date: dateStr, tzLabel };
+  } catch {
+    return {
+      time: date.toLocaleTimeString("en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "UTC",
+      }),
+      date: date.toLocaleDateString("en-GB", {
+        day: "2-digit",
+        month: "short",
+        timeZone: "UTC",
+      }),
+      tzLabel: "UTC",
+    };
+  }
 }
 
 function formatDuration(minutes: number): string {
@@ -94,6 +132,17 @@ function formatDuration(minutes: number): string {
   const h = Math.floor(abs / 60);
   const m = abs % 60;
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+function formatUpdatedAgo(iso?: string): string | null {
+  if (!iso) return null;
+  const ms = new Date(iso).getTime();
+  if (Number.isNaN(ms)) return null;
+  const diffSec = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (diffSec < 60) return "just now";
+  const mins = Math.round(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  return `${Math.round(mins / 60)}h ago`;
 }
 
 export default function JourneyPanel({
@@ -109,6 +158,7 @@ export default function JourneyPanel({
   activeLegId,
   onSelectLeg,
   onOpenAddModal,
+  aviationStackConfigured = true,
 }: JourneyPanelProps) {
   const currentJourney =
     journeys.find((j) => j.id === selectedJourneyId) ?? null;
@@ -124,10 +174,16 @@ export default function JourneyPanel({
             No Live Journey Tracked
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-slate-400">
-            Add real flight numbers (e.g. BA117, AA1) via AviationStack to track
-            an end-to-end trip and monitor connection risk live.
+            Add real flight numbers (e.g. BA117, U2801, AA1) via AviationStack to
+            track an end-to-end trip and monitor connection risk live.
           </p>
         </div>
+        {!aviationStackConfigured && (
+          <div className="w-full rounded-lg border border-amber-500/35 bg-amber-950/40 px-3 py-2 text-[11px] text-amber-200">
+            Setup needed: add <span className="font-mono font-semibold">AVIATIONSTACK_API_KEY</span>{" "}
+            in Vercel Environment Variables and redeploy.
+          </div>
+        )}
         <button
           type="button"
           id="btn-empty-new-journey"
@@ -159,6 +215,7 @@ export default function JourneyPanel({
             onClick={onRefreshJourney}
             disabled={isRefreshing}
             title="Refresh live flight status from AviationStack"
+            aria-label="Refresh live flight status"
             className="inline-flex items-center justify-center rounded-lg border border-slate-700/80 bg-slate-800/70 p-1.5 text-slate-300 transition hover:border-sky-500/50 hover:text-white disabled:opacity-50"
           >
             {isRefreshing ? (
@@ -171,6 +228,7 @@ export default function JourneyPanel({
             type="button"
             onClick={() => onDeleteJourney(currentJourney.id)}
             title="Remove this journey"
+            aria-label="Remove this journey"
             className="inline-flex items-center justify-center rounded-lg border border-slate-700/80 bg-slate-800/70 p-1.5 text-slate-400 transition hover:border-rose-500/50 hover:text-rose-300"
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -265,6 +323,18 @@ export default function JourneyPanel({
         {legs.map((leg, idx) => {
           const isActive = leg.id === activeLegId;
           const connection = connections[idx];
+          const originAirport = resolveAirport(leg.originIata, leg);
+          const destAirport = resolveAirport(leg.destinationIata, leg);
+          const dep = formatAirportTime(
+            leg.estimatedDepartureUtc,
+            leg.originTimezone ?? originAirport?.timezone
+          );
+          const arr = formatAirportTime(
+            leg.estimatedArrivalUtc,
+            leg.destinationTimezone ?? destAirport?.timezone
+          );
+          const updatedAgo = formatUpdatedAgo(leg.lastUpdatedUtc);
+          const missingCoords = !originAirport || !destAirport;
 
           return (
             <div key={leg.id} className="flex flex-col gap-2">
@@ -322,31 +392,37 @@ export default function JourneyPanel({
                   </div>
                 </div>
 
-                {/* Times & Gates */}
+                {/* Local Airport Times, Dates & Gates */}
                 <div className="mt-2 flex items-center justify-between text-xs tabular-nums">
                   <div>
                     <div className="font-semibold text-slate-100">
-                      {leg.originIata} {formatUtcTime(leg.estimatedDepartureUtc)}
+                      {leg.originIata} {dep.time}
                       <span className="ml-1 text-[10px] font-normal text-slate-500">
-                        UTC
+                        {dep.tzLabel}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-400">
-                      {leg.departureTerminal} · Gate {leg.departureGate}
+                      {dep.date} · {leg.departureTerminal} · Gate {leg.departureGate}
                     </div>
                   </div>
                   <div className="text-right">
                     <div className="font-semibold text-slate-100">
-                      {leg.destinationIata} {formatUtcTime(leg.estimatedArrivalUtc)}
+                      {leg.destinationIata} {arr.time}
                       <span className="ml-1 text-[10px] font-normal text-slate-500">
-                        UTC
+                        {arr.tzLabel}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-400">
-                      {leg.arrivalTerminal} · Gate {leg.arrivalGate}
+                      {arr.date} · {leg.arrivalTerminal} · Gate {leg.arrivalGate}
                     </div>
                   </div>
                 </div>
+
+                {missingCoords && (
+                  <p className="mt-2 rounded-lg bg-amber-950/40 px-2 py-1 text-[10px] text-amber-300">
+                    Airport coordinates unavailable for 3D map plotting.
+                  </p>
+                )}
 
                 {/* Live Flight Progress Bar */}
                 {leg.status === "in_flight" && (
@@ -364,12 +440,21 @@ export default function JourneyPanel({
                       />
                     </div>
                     <div className="mt-1 flex justify-between text-[10px] text-slate-400 tabular-nums">
-                      <span>{leg.airline} · {leg.aircraft}</span>
+                      <span>
+                        {leg.airline} · {leg.livePosition ? "Live GPS" : "Schedule Est."}
+                      </span>
                       <span>
                         {Math.round(leg.progress * 100)}% ·{" "}
                         {formatDuration(leg.durationMinutes * (1 - leg.progress))} left
                       </span>
                     </div>
+                  </div>
+                )}
+
+                {updatedAgo && (
+                  <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
+                    <span className="truncate">{leg.aircraft}</span>
+                    <span>Updated {updatedAgo}</span>
                   </div>
                 )}
               </div>
@@ -383,8 +468,11 @@ export default function JourneyPanel({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-slate-200">
-                      {connection.airportIata} Layover · {connection.fromTerminal}
-                      {connection.terminalChange ? ` → ${connection.toTerminal}` : ""}
+                      {connection.airportChange
+                        ? `${connection.airportIata} → ${connection.toAirportIata} Airport Transfer`
+                        : `${connection.airportIata} Layover · ${connection.fromTerminal}${
+                            connection.terminalChange ? ` → ${connection.toTerminal}` : ""
+                          }`}
                     </span>
                     <span
                       className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold uppercase tabular-nums ${
@@ -395,10 +483,14 @@ export default function JourneyPanel({
                     </span>
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400">
-                    <span>
-                      Gate {connection.fromGate} → {connection.toGate}
-                    </span>
-                    <span>•</span>
+                    {!connection.airportChange && (
+                      <>
+                        <span>
+                          Gate {connection.fromGate} → {connection.toGate}
+                        </span>
+                        <span>•</span>
+                      </>
+                    )}
                     <span>{connection.transferNote}</span>
                     {connection.isInternationalTransfer && (
                       <>

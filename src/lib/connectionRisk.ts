@@ -1,4 +1,4 @@
-import { getAirport } from "./airports";
+import { isSameCountry, resolveAirport } from "./airports";
 import type {
   ComputedLeg,
   ConnectionAssessment,
@@ -28,20 +28,33 @@ function diffMinutes(startIso: string, endIso: string): number {
 /**
  * Compute estimated times, effective delays, and real-time schedule progress
  * for every leg in a journey based on actual live timestamps.
+ * If AviationStack reports `delayMinutes > 0` while leaving `estimated === scheduled`,
+ * apply `delayMinutes` so connection risk never underestimates delays.
  */
 export function computeJourneyLegs(
   legs: FlightLeg[],
   nowMs: number = Date.now()
 ): ComputedLeg[] {
   return legs.map((leg) => {
+    const depDiffFromApi = leg.estimatedDepartureUtc
+      ? diffMinutes(leg.scheduledDepartureUtc, leg.estimatedDepartureUtc)
+      : 0;
+    const arrDiffFromApi = leg.estimatedArrivalUtc
+      ? diffMinutes(leg.scheduledArrivalUtc, leg.estimatedArrivalUtc)
+      : 0;
+
     const estimatedDepartureUtc =
-      leg.estimatedDepartureUtc ??
-      addMinutes(leg.scheduledDepartureUtc, leg.delayMinutes);
+      leg.estimatedDepartureUtc && depDiffFromApi !== 0
+        ? leg.estimatedDepartureUtc
+        : addMinutes(leg.scheduledDepartureUtc, leg.delayMinutes);
+
     const estimatedArrivalUtc =
-      leg.estimatedArrivalUtc ??
-      addMinutes(leg.scheduledArrivalUtc, leg.delayMinutes);
+      leg.estimatedArrivalUtc && arrDiffFromApi !== 0
+        ? leg.estimatedArrivalUtc
+        : addMinutes(leg.scheduledArrivalUtc, leg.delayMinutes);
 
     const effectiveDelayMinutes = Math.max(
+      0,
       leg.delayMinutes,
       diffMinutes(leg.scheduledArrivalUtc, estimatedArrivalUtc)
     );
@@ -73,8 +86,9 @@ export function computeJourneyLegs(
 }
 
 /**
- * Assess connection risk between consecutive legs, factoring in airport MCT,
- * terminal change, and international immigration/customs transfer.
+ * Assess connection risk between consecutive legs, factoring in airport changes,
+ * airport MCT, terminal change, and international immigration/customs transfer
+ * (including US international-to-international transit).
  */
 export function assessConnections(
   computedLegs: ComputedLeg[]
@@ -90,32 +104,41 @@ export function assessConnections(
     const outbound = computedLegs[i + 1];
 
     const airportIata = inbound.destinationIata;
-    const hub = getAirport(airportIata);
-    const originAirport = getAirport(inbound.originIata);
-    const nextDestAirport = getAirport(outbound.destinationIata);
+    const toAirportIata = outbound.originIata;
+    const airportChange = airportIata !== toAirportIata;
+
+    const hub = resolveAirport(airportIata, inbound);
+    const originAirport = resolveAirport(inbound.originIata, inbound);
+    const nextDestAirport = resolveAirport(outbound.destinationIata, outbound);
 
     const terminalChange =
+      !airportChange &&
       inbound.arrivalTerminal !== "Terminal TBD" &&
       outbound.departureTerminal !== "Terminal TBD" &&
       inbound.arrivalTerminal.trim().toLowerCase() !==
         outbound.departureTerminal.trim().toLowerCase();
 
+    const hubIsUs =
+      hub?.countryCode?.toUpperCase() === "US" ||
+      hub?.country.toLowerCase() === "united states";
+
     const isInternationalTransfer = Boolean(
       originAirport &&
         hub &&
-        originAirport.country !== hub.country &&
-        nextDestAirport &&
-        nextDestAirport.country === hub.country
+        !isSameCountry(originAirport, hub) &&
+        (hubIsUs || (nextDestAirport && isSameCountry(nextDestAirport, hub)))
     );
 
     const baseMct = hub?.defaultMctMinutes ?? 45;
+    const airportChangePenalty = airportChange ? 90 : 0;
     const terminalPenalty = terminalChange
       ? hub?.terminalChangeExtraMinutes ?? 20
       : 0;
     const intlPenalty = isInternationalTransfer
       ? hub?.internationalExtraMinutes ?? 25
       : 0;
-    const minimumConnectionMinutes = baseMct + terminalPenalty + intlPenalty;
+    const minimumConnectionMinutes =
+      baseMct + airportChangePenalty + terminalPenalty + intlPenalty;
 
     const scheduledLayoverMinutes = diffMinutes(
       inbound.scheduledArrivalUtc,
@@ -131,6 +154,8 @@ export function assessConnections(
       outboundStatus: outbound.status,
       effectiveBufferMinutes,
       minimumConnectionMinutes,
+      airportChange,
+      toAirportIata,
       terminalChange,
       isInternationalTransfer,
       airportIata,
@@ -138,10 +163,20 @@ export function assessConnections(
       toGate: outbound.departureGate,
     });
 
+    const transferNote = airportChange
+      ? `Ground transfer required: ${airportIata} → ${toAirportIata}`
+      : terminalChange
+        ? hub?.transferNote ?? "Inter-terminal transfer"
+        : inbound.arrivalTerminal === "Terminal TBD"
+          ? "Terminal not yet assigned"
+          : `Same terminal (${inbound.arrivalTerminal})`;
+
     assessments.push({
       fromLegId: inbound.id,
       toLegId: outbound.id,
       airportIata,
+      toAirportIata: airportChange ? toAirportIata : undefined,
+      airportChange,
       scheduledLayoverMinutes,
       effectiveBufferMinutes,
       minimumConnectionMinutes,
@@ -150,11 +185,7 @@ export function assessConnections(
       toTerminal: outbound.departureTerminal,
       fromGate: inbound.arrivalGate,
       toGate: outbound.departureGate,
-      transferNote: terminalChange
-        ? hub?.transferNote ?? "Inter-terminal transfer"
-        : inbound.arrivalTerminal === "Terminal TBD"
-          ? "Terminal not yet assigned"
-          : `Same terminal (${inbound.arrivalTerminal})`,
+      transferNote,
       isInternationalTransfer,
       riskLevel,
       headline,
@@ -170,6 +201,8 @@ interface ClassifyInput {
   outboundStatus: FlightLeg["status"];
   effectiveBufferMinutes: number;
   minimumConnectionMinutes: number;
+  airportChange: boolean;
+  toAirportIata: string;
   terminalChange: boolean;
   isInternationalTransfer: boolean;
   airportIata: string;
@@ -187,6 +220,8 @@ function classifyConnectionRisk(input: ClassifyInput): {
     outboundStatus,
     effectiveBufferMinutes,
     minimumConnectionMinutes,
+    airportChange,
+    toAirportIata,
     terminalChange,
     isInternationalTransfer,
     airportIata,
@@ -202,7 +237,7 @@ function classifyConnectionRisk(input: ClassifyInput): {
     };
   }
 
-  const gateCloseThreshold = 15;
+  const gateCloseThreshold = airportChange ? 45 : 15;
   const marginOverMct = effectiveBufferMinutes - minimumConnectionMinutes;
 
   if (effectiveBufferMinutes < gateCloseThreshold) {
@@ -212,7 +247,9 @@ function classifyConnectionRisk(input: ClassifyInput): {
         effectiveBufferMinutes <= 0
           ? `MISSED CONNECTION · ${Math.abs(effectiveBufferMinutes)}m past departure`
           : `LIKELY MISSED · ${effectiveBufferMinutes}m left`,
-      detail: `Below 15m gate-close cutoff at ${airportIata}. Ask gate agent about next rebooking option.`,
+      detail: airportChange
+        ? `Insufficient time for airport transfer (${airportIata} → ${toAirportIata}). Contact airline immediately.`
+        : `Below ${gateCloseThreshold}m gate-close cutoff at ${airportIata}. Ask gate agent about next rebooking option.`,
     };
   }
 
@@ -220,9 +257,11 @@ function classifyConnectionRisk(input: ClassifyInput): {
     return {
       riskLevel: "at_risk",
       headline: `AT RISK · ${effectiveBufferMinutes}m buffer`,
-      detail: `Below ${minimumConnectionMinutes}m minimum for ${airportIata}${
-        isInternationalTransfer ? " (incl. customs)" : ""
-      }${terminalChange ? ` + terminal change to ${toTerminal}` : ""}.`,
+      detail: airportChange
+        ? `Tight self-transfer between ${airportIata} and ${toAirportIata} (recommended: ${minimumConnectionMinutes}m).`
+        : `Below ${minimumConnectionMinutes}m minimum for ${airportIata}${
+            isInternationalTransfer ? " (incl. customs)" : ""
+          }${terminalChange ? ` + terminal change to ${toTerminal}` : ""}.`,
     };
   }
 
@@ -230,16 +269,20 @@ function classifyConnectionRisk(input: ClassifyInput): {
     return {
       riskLevel: "tight",
       headline: `TIGHT CONNECTION · ${effectiveBufferMinutes}m buffer`,
-      detail: `Head straight to ${toTerminal} Gate ${toGate}${
-        terminalChange ? " via terminal transit" : ""
-      }. Minimum recommended: ${minimumConnectionMinutes}m.`,
+      detail: airportChange
+        ? `Allow plenty of time for ground transfer ${airportIata} → ${toAirportIata}. Minimum recommended: ${minimumConnectionMinutes}m.`
+        : `Head straight to ${toTerminal} Gate ${toGate}${
+            terminalChange ? " via terminal transit" : ""
+          }. Minimum recommended: ${minimumConnectionMinutes}m.`,
     };
   }
 
   return {
     riskLevel: "safe",
     headline: `SAFE CONNECTION · ${effectiveBufferMinutes}m buffer`,
-    detail: `Comfortable transfer at ${airportIata} (${marginOverMct}m above ${minimumConnectionMinutes}m minimum).`,
+    detail: airportChange
+      ? `Comfortable transfer window ${airportIata} → ${toAirportIata} (${marginOverMct}m above ${minimumConnectionMinutes}m minimum).`
+      : `Comfortable transfer at ${airportIata} (${marginOverMct}m above ${minimumConnectionMinutes}m minimum).`,
   };
 }
 

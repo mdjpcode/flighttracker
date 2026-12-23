@@ -1,29 +1,43 @@
-import type { FlightLeg, FlightStatus, LivePosition } from "./types";
+import type { Airport, FlightLeg, FlightStatus, LivePosition } from "./types";
 
-const FLIGHT_IATA_PATTERN = /^[A-Z0-9]{2,3}\d{1,4}[A-Z]?$/;
+const FLIGHT_CODE_PATTERN = /^[A-Z0-9]{2,3}\d{1,4}[A-Z]?$/;
+const ICAO_AIRLINE_PATTERN = /^[A-Z]{3}\d{1,4}[A-Z]?$/;
+
+export interface ParsedFlightQuery {
+  param: "flight_iata" | "flight_icao";
+  value: string;
+  normalized: string;
+}
 
 export interface AviationStackFlightItem {
   flight_date?: string | null;
   flight_status?: string | null;
   departure?: {
     iata?: string | null;
+    icao?: string | null;
+    timezone?: string | null;
     terminal?: string | null;
     gate?: string | null;
     delay?: number | null;
     scheduled?: string | null;
     estimated?: string | null;
+    actual?: string | null;
   } | null;
   arrival?: {
     iata?: string | null;
+    icao?: string | null;
+    timezone?: string | null;
     terminal?: string | null;
     gate?: string | null;
     delay?: number | null;
     scheduled?: string | null;
     estimated?: string | null;
+    actual?: string | null;
   } | null;
   airline?: {
     name?: string | null;
     iata?: string | null;
+    icao?: string | null;
   } | null;
   flight?: {
     number?: string | null;
@@ -49,11 +63,32 @@ export interface AviationStackFlightItem {
 
 /** Normalize and validate an IATA flight number (e.g., "ba 117" -> "BA117"). */
 export function normalizeFlightIata(raw: string): string | null {
-  const cleaned = raw.trim().toUpperCase().replace(/\s+/g, "");
-  if (!FLIGHT_IATA_PATTERN.test(cleaned)) {
+  const cleaned = raw.trim().toUpperCase().replace(/[\s-]+/g, "");
+  if (!FLIGHT_CODE_PATTERN.test(cleaned)) {
     return null;
   }
   return cleaned;
+}
+
+/**
+ * Parse a user-entered flight number into the right AviationStack query param.
+ * - 3-letter airline codes like BAW117, EZY801, RYR123 -> `flight_icao`
+ * - 2-char IATA codes like BA117, U2801, AA1 -> `flight_iata`
+ * Leading zeros in the numeric portion (e.g., BA0117) are trimmed to BA117.
+ */
+export function parseFlightQuery(raw: string): ParsedFlightQuery | null {
+  const cleaned = normalizeFlightIata(raw);
+  if (!cleaned) return null;
+
+  const isIcao = ICAO_AIRLINE_PATTERN.test(cleaned);
+  const match = cleaned.match(/^([A-Z0-9]{2,3}?)0*(\d+[A-Z]?)$/);
+  const compact = match ? `${match[1]}${match[2]}` : cleaned;
+
+  return {
+    param: isIcao ? "flight_icao" : "flight_iata",
+    value: compact,
+    normalized: compact,
+  };
 }
 
 export function mapAviationStackStatus(raw?: string | null): FlightStatus {
@@ -73,43 +108,223 @@ export function mapAviationStackStatus(raw?: string | null): FlightStatus {
   }
 }
 
-function parseIsoOrNull(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const parsed = new Date(raw);
+/**
+ * Compute UTC offset in minutes for an IANA timezone at a given UTC instant.
+ * Positive values mean ahead of UTC (e.g. Europe/Paris CEST = +120, America/New_York EST = -300).
+ */
+function getTimezoneOffsetMinutes(utcMs: number, timeZone: string): number | null {
+  try {
+    const formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+    const parts = formatter.formatToParts(new Date(utcMs));
+    const lookup: Record<string, number> = {};
+    for (const part of parts) {
+      if (part.type !== "literal") {
+        lookup[part.type] = Number(part.value);
+      }
+    }
+    if (!Number.isFinite(lookup.year) || !Number.isFinite(lookup.month)) {
+      return null;
+    }
+    const localAsUtcMs = Date.UTC(
+      lookup.year,
+      lookup.month - 1,
+      lookup.day,
+      lookup.hour === 24 ? 0 : lookup.hour,
+      lookup.minute,
+      lookup.second
+    );
+    return Math.round((localAsUtcMs - utcMs) / 60_000);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * AviationStack returns departure/arrival timestamps as AIRPORT LOCAL wall-clock
+ * time with a misleading `+00:00` suffix (e.g., JFK 14:30 EST -> "14:30:00+00:00").
+ * When an IANA timezone is known, convert that wall-clock time to true UTC using
+ * a two-pass DST-safe offset lookup.
+ */
+export function parseAviationStackTimeToUtc(
+  raw: string | null | undefined,
+  ianaTimezone?: string | null
+): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const wallMatch = trimmed.match(
+    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/
+  );
+  const hasRealOffset =
+    /[+-](?!00:00)\d{2}:\d{2}$/.test(trimmed) || /[+-](?!0000)\d{4}$/.test(trimmed);
+
+  if (wallMatch && ianaTimezone && !hasRealOffset) {
+    const [, y, m, d, hh, mm, ss] = wallMatch;
+    const naiveUtcMs = Date.UTC(
+      Number(y),
+      Number(m) - 1,
+      Number(d),
+      Number(hh),
+      Number(mm),
+      Number(ss ?? "0")
+    );
+    const firstOffset = getTimezoneOffsetMinutes(naiveUtcMs, ianaTimezone);
+    if (firstOffset !== null) {
+      const approxUtcMs = naiveUtcMs - firstOffset * 60_000;
+      const secondOffset =
+        getTimezoneOffsetMinutes(approxUtcMs, ianaTimezone) ?? firstOffset;
+      return new Date(naiveUtcMs - secondOffset * 60_000).toISOString();
+    }
+  }
+
+  const parsed = new Date(trimmed);
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+export function classifyAviationStackError(
+  errorCode: string | undefined,
+  rawMessage: string | undefined,
+  httpStatus: number
+): { status: number; message: string } {
+  const code = (errorCode ?? "").toLowerCase();
+  const detail = rawMessage?.trim();
+
+  switch (code) {
+    case "invalid_access_key":
+    case "missing_access_key":
+    case "inactive_user":
+      return {
+        status: 401,
+        message:
+          "AviationStack API key is invalid or inactive. Check AVIATIONSTACK_API_KEY in your environment variables.",
+      };
+    case "https_access_restricted":
+      return {
+        status: 403,
+        message:
+          "Your AviationStack key does not permit HTTPS requests. Upgrade your plan or reissue a free-tier key that supports HTTPS.",
+      };
+    case "function_access_restricted":
+      return {
+        status: 403,
+        message:
+          "Your current AviationStack subscription plan does not support this query parameter.",
+      };
+    case "usage_limit_reached":
+      return {
+        status: 429,
+        message:
+          "AviationStack monthly request limit reached (free tier allows 100 requests/month).",
+      };
+    case "rate_limit_reached":
+      return {
+        status: 429,
+        message: "AviationStack rate limit reached. Wait a moment and try again.",
+      };
+    case "validation_error":
+      return {
+        status: 400,
+        message: detail || "AviationStack rejected the flight lookup parameters.",
+      };
+    default:
+      if (httpStatus === 401 || httpStatus === 403) {
+        return {
+          status: httpStatus,
+          message:
+            detail || "AviationStack rejected authorization. Verify AVIATIONSTACK_API_KEY.",
+        };
+      }
+      if (httpStatus === 429) {
+        return {
+          status: 429,
+          message: detail || "AviationStack rate or quota limit reached.",
+        };
+      }
+      return {
+        status: 502,
+        message:
+          detail ||
+          `AviationStack returned HTTP ${httpStatus}${code ? ` (${code})` : ""}.`,
+      };
+  }
+}
+
+export interface MapFlightOptions {
+  nowMs?: number;
+  originAirport?: Airport | null;
+  destinationAirport?: Airport | null;
 }
 
 /** Map a single AviationStack flight item into our internal FlightLeg model. */
 export function mapAviationStackToLeg(
   item: AviationStackFlightItem,
-  nowMs: number = Date.now()
+  nowMsOrOptions: number | MapFlightOptions = Date.now()
 ): FlightLeg | null {
+  const options: MapFlightOptions =
+    typeof nowMsOrOptions === "number"
+      ? { nowMs: nowMsOrOptions }
+      : nowMsOrOptions;
+  const nowMs = options.nowMs ?? Date.now();
+
   const originIata = item.departure?.iata?.trim().toUpperCase();
   const destinationIata = item.arrival?.iata?.trim().toUpperCase();
-
   if (!originIata || !destinationIata) {
     return null;
   }
 
-  const scheduledDepartureUtc = parseIsoOrNull(item.departure?.scheduled);
-  const scheduledArrivalUtc = parseIsoOrNull(item.arrival?.scheduled);
+  const originTimezone =
+    item.departure?.timezone?.trim() || options.originAirport?.timezone || undefined;
+  const destinationTimezone =
+    item.arrival?.timezone?.trim() || options.destinationAirport?.timezone || undefined;
+
+  const scheduledDepartureUtc =
+    parseAviationStackTimeToUtc(item.departure?.scheduled, originTimezone) ??
+    parseAviationStackTimeToUtc(item.departure?.estimated, originTimezone) ??
+    parseAviationStackTimeToUtc(item.departure?.actual, originTimezone);
+
+  const scheduledArrivalUtc =
+    parseAviationStackTimeToUtc(item.arrival?.scheduled, destinationTimezone) ??
+    parseAviationStackTimeToUtc(item.arrival?.estimated, destinationTimezone) ??
+    parseAviationStackTimeToUtc(item.arrival?.actual, destinationTimezone);
+
   if (!scheduledDepartureUtc || !scheduledArrivalUtc) {
     return null;
   }
 
   const estimatedDepartureUtc =
-    parseIsoOrNull(item.departure?.estimated) ?? undefined;
+    parseAviationStackTimeToUtc(item.departure?.actual, originTimezone) ??
+    parseAviationStackTimeToUtc(item.departure?.estimated, originTimezone) ??
+    undefined;
+
   const estimatedArrivalUtc =
-    parseIsoOrNull(item.arrival?.estimated) ?? undefined;
+    parseAviationStackTimeToUtc(item.arrival?.actual, destinationTimezone) ??
+    parseAviationStackTimeToUtc(item.arrival?.estimated, destinationTimezone) ??
+    undefined;
 
   const flightIata =
     item.flight?.iata?.trim().toUpperCase() ||
+    item.flight?.icao?.trim().toUpperCase() ||
     `${item.airline?.iata ?? "FL"}${item.flight?.number ?? "000"}`;
 
-  const delayMinutes = Math.max(
-    0,
-    Math.round(item.arrival?.delay ?? item.departure?.delay ?? 0)
-  );
+  const depDelay =
+    typeof item.departure?.delay === "number" && Number.isFinite(item.departure.delay)
+      ? Math.max(0, Math.round(item.departure.delay))
+      : 0;
+  const arrDelay =
+    typeof item.arrival?.delay === "number" && Number.isFinite(item.arrival.delay)
+      ? Math.max(0, Math.round(item.arrival.delay))
+      : 0;
+  const delayMinutes = Math.max(depDelay, arrDelay);
 
   const status = mapAviationStackStatus(item.flight_status);
 
@@ -120,30 +335,41 @@ export function mapAviationStackToLeg(
     typeof liveLat === "number" &&
     typeof liveLon === "number" &&
     Number.isFinite(liveLat) &&
-    Number.isFinite(liveLon)
+    Number.isFinite(liveLon) &&
+    liveLat >= -90 &&
+    liveLat <= 90 &&
+    liveLon >= -180 &&
+    liveLon <= 180
   ) {
+    // AviationStack reports altitude in meters, speed_horizontal in km/h,
+    // direction in degrees, and speed_vertical in m/s (ADS-B SI units).
+    const rawAlt = item.live?.altitude;
+    const rawSpeed = item.live?.speed_horizontal;
+    const rawDir = item.live?.direction;
+    const rawVrt = item.live?.speed_vertical;
+
     livePosition = {
       lat: liveLat,
       lon: liveLon,
       altitudeFt:
-        typeof item.live?.altitude === "number" && item.live.altitude > 0
-          ? Math.round(item.live.altitude * 3.28084)
+        typeof rawAlt === "number" && Number.isFinite(rawAlt) && rawAlt > 0
+          ? Math.round(rawAlt * 3.28084)
           : 0,
       groundSpeedKts:
-        typeof item.live?.speed_horizontal === "number" &&
-        item.live.speed_horizontal > 0
-          ? Math.round(item.live.speed_horizontal * 0.539957)
+        typeof rawSpeed === "number" && Number.isFinite(rawSpeed) && rawSpeed > 0
+          ? Math.round(rawSpeed * 0.539957)
           : 0,
       headingDeg:
-        typeof item.live?.direction === "number"
-          ? Math.round(item.live.direction)
+        typeof rawDir === "number" && Number.isFinite(rawDir)
+          ? Math.round(((rawDir % 360) + 360) % 360)
           : 0,
       verticalRateFpm:
-        typeof item.live?.speed_vertical === "number"
-          ? Math.round(item.live.speed_vertical * 196.8504)
+        typeof rawVrt === "number" && Number.isFinite(rawVrt)
+          ? Math.round(rawVrt * 196.8504)
           : 0,
       updatedAtUtc:
-        parseIsoOrNull(item.live?.updated) ?? new Date(nowMs).toISOString(),
+        parseAviationStackTimeToUtc(item.live?.updated) ??
+        new Date(nowMs).toISOString(),
     };
   }
 
@@ -159,6 +385,11 @@ export function mapAviationStackToLeg(
     registration: item.aircraft?.registration?.trim() || "N/A",
     originIata,
     destinationIata,
+    originTimezone,
+    destinationTimezone,
+    originAirport: options.originAirport ?? undefined,
+    destinationAirport: options.destinationAirport ?? undefined,
+    flightDate: item.flight_date?.trim() || undefined,
     scheduledDepartureUtc,
     scheduledArrivalUtc,
     estimatedDepartureUtc,
@@ -178,4 +409,68 @@ export function mapAviationStackToLeg(
     livePosition,
     lastUpdatedUtc: new Date(nowMs).toISOString(),
   };
+}
+
+/**
+ * Pick the most relevant flight instance when AviationStack returns multiple
+ * records (yesterday's landed, today's active, tomorrow's scheduled, etc.).
+ */
+export function selectBestFlightCandidate(
+  items: AviationStackFlightItem[],
+  nowMs: number = Date.now()
+): AviationStackFlightItem | null {
+  const valid = items.filter((item) => {
+    if (!item?.departure?.iata || !item?.arrival?.iata) return false;
+    const hasDepTime = Boolean(
+      item.departure.scheduled || item.departure.estimated || item.departure.actual
+    );
+    const hasArrTime = Boolean(
+      item.arrival.scheduled || item.arrival.estimated || item.arrival.actual
+    );
+    return hasDepTime && hasArrTime;
+  });
+
+  if (valid.length === 0) return null;
+
+  const statusRank = (item: AviationStackFlightItem): number => {
+    switch ((item.flight_status ?? "").toLowerCase()) {
+      case "active":
+        return 0;
+      case "incident":
+      case "diverted":
+        return 1;
+      case "scheduled":
+        return 2;
+      case "landed":
+        return 3;
+      case "cancelled":
+        return 4;
+      default:
+        return 5;
+    }
+  };
+
+  const timeDistance = (item: AviationStackFlightItem): number => {
+    const depIso = parseAviationStackTimeToUtc(
+      item.departure?.scheduled ?? item.departure?.estimated,
+      item.departure?.timezone
+    );
+    if (!depIso) return Number.POSITIVE_INFINITY;
+    return Math.abs(new Date(depIso).getTime() - nowMs);
+  };
+
+  return [...valid].sort((a, b) => {
+    const rankDiff = statusRank(a) - statusRank(b);
+    if (rankDiff !== 0) return rankDiff;
+
+    const aHasLive = Boolean(
+      typeof a.live?.latitude === "number" && typeof a.live?.longitude === "number"
+    );
+    const bHasLive = Boolean(
+      typeof b.live?.latitude === "number" && typeof b.live?.longitude === "number"
+    );
+    if (aHasLive !== bHasLive) return aHasLive ? -1 : 1;
+
+    return timeDistance(a) - timeDistance(b);
+  })[0];
 }

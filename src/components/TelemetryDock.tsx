@@ -23,6 +23,7 @@ interface TelemetryDockProps {
   activeLeg: ComputedLeg | null;
   telemetry: FlightTelemetry | null;
   weatherList: AirportWeather[];
+  weatherError?: string | null;
   selectedLiveAircraft: LiveAircraft | null;
   onClearLiveAircraft: () => void;
   compact?: boolean;
@@ -82,6 +83,7 @@ export default function TelemetryDock({
   activeLeg,
   telemetry,
   weatherList,
+  weatherError,
   selectedLiveAircraft,
   onClearLiveAircraft,
   compact = false,
@@ -144,15 +146,24 @@ export default function TelemetryDock({
       {activeLeg && telemetry && (
         <div className="rounded-2xl border border-slate-800/90 bg-slate-950/85 p-3.5 shadow-2xl backdrop-blur-xl">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 items-center gap-2">
               <span className="text-xs font-bold tracking-wide text-sky-300">
                 {activeLeg.flightNumber}
               </span>
-              <span className="text-xs text-slate-400">
+              <span
+                className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                  telemetry.isLivePosition
+                    ? "bg-emerald-500/20 text-emerald-300"
+                    : "bg-slate-800 text-slate-300"
+                }`}
+              >
+                {telemetry.isLivePosition ? "Live GPS" : "Schedule Est."}
+              </span>
+              <span className="truncate text-xs text-slate-400">
                 {activeLeg.aircraft} · {activeLeg.registration}
               </span>
             </div>
-            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+            <span className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
               {telemetry.remainingNm.toLocaleString()} NM left
             </span>
           </div>
@@ -209,7 +220,7 @@ export default function TelemetryDock({
       )}
 
       {/* Live Airport METAR Strip */}
-      {weatherList.length > 0 && (
+      {(weatherList.length > 0 || weatherError) && (
         <div className="rounded-2xl border border-slate-800/90 bg-slate-950/85 p-3 shadow-xl backdrop-blur-xl">
           <div className="mb-2 flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-slate-300 uppercase">
@@ -218,38 +229,45 @@ export default function TelemetryDock({
             </span>
             <span className="text-[10px] text-slate-500">NOAA Aviation Weather</span>
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {weatherList.map((w) => (
-              <div
-                key={w.icao}
-                title={w.rawMetar}
-                className="rounded-xl border border-slate-800/80 bg-slate-900/65 px-2.5 py-2"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white">
-                    {w.iata ?? w.icao}
-                  </span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                      FLT_CAT_BADGE[w.flightCategory]
-                    }`}
-                  >
-                    {w.flightCategory}
-                  </span>
+
+          {weatherError && weatherList.length === 0 ? (
+            <p className="rounded-lg border border-amber-500/25 bg-amber-950/30 px-2.5 py-2 text-[11px] text-amber-200">
+              {weatherError}
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {weatherList.map((w) => (
+                <div
+                  key={w.icao}
+                  title={w.rawMetar}
+                  className="rounded-xl border border-slate-800/80 bg-slate-900/65 px-2.5 py-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-white">
+                      {w.iata ?? w.icao}
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        FLT_CAT_BADGE[w.flightCategory]
+                      }`}
+                    >
+                      {w.flightCategory}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between text-xs text-slate-300 tabular-nums">
+                    <span>{w.tempC !== null ? `${w.tempC}°C` : "—"}</span>
+                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                      <Wind className="h-3 w-3" />
+                      {w.windSpeedKts !== null ? `${w.windSpeedKts} kt` : "Calm"}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-[10px] text-slate-400">
+                    {w.condition}
+                  </p>
                 </div>
-                <div className="mt-1 flex items-center justify-between text-xs text-slate-300 tabular-nums">
-                  <span>{w.tempC !== null ? `${w.tempC}°C` : "—"}</span>
-                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                    <Wind className="h-3 w-3" />
-                    {w.windSpeedKts !== null ? `${w.windSpeedKts} kt` : "Calm"}
-                  </span>
-                </div>
-                <p className="mt-0.5 truncate text-[10px] text-slate-400">
-                  {w.condition}
-                </p>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

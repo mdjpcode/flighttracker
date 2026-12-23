@@ -1,56 +1,140 @@
 "use client";
 
-import { useState } from "react";
-import { ArrowRight, Loader2, Plane, Plus, Trash2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowDownUp,
+  ArrowRight,
+  Loader2,
+  Plane,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
 import type { FlightLeg, Journey } from "@/lib/types";
 
 interface CustomJourneyModalProps {
   onClose: () => void;
   onCreate: (journey: Journey) => void;
+  aviationStackConfigured?: boolean;
+}
+
+function formatShortLocal(isoUtc: string, timeZone?: string): string {
+  const date = new Date(isoUtc);
+  if (Number.isNaN(date.getTime())) return "—";
+  try {
+    return date.toLocaleString("en-GB", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: timeZone || "UTC",
+    });
+  } catch {
+    return date.toLocaleString("en-GB", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "UTC",
+    });
+  }
 }
 
 export default function CustomJourneyModal({
   onClose,
   onCreate,
+  aviationStackConfigured = true,
 }: CustomJourneyModalProps) {
   const [travelerName, setTravelerName] = useState("");
   const [flightInput, setFlightInput] = useState("");
   const [legs, setLegs] = useState<FlightLeg[]>([]);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
+
+  // Allow Escape key to close modal
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  const hasOrderIssue = legs.some((leg, i) => {
+    if (i === 0) return false;
+    const prev = legs[i - 1];
+    return (
+      new Date(leg.scheduledDepartureUtc).getTime() <
+      new Date(prev.scheduledDepartureUtc).getTime()
+    );
+  });
+
+  const hasAirportGap = legs.some((leg, i) => {
+    if (i === 0) return false;
+    return legs[i - 1].destinationIata !== leg.originIata;
+  });
 
   async function handleAddLiveFlight(e: React.FormEvent) {
     e.preventDefault();
     const code = flightInput.trim();
     if (!code) {
-      setError("Enter an IATA flight number (e.g., BA117, EK2, AA1).");
+      setError("Enter an IATA (e.g. BA117, U2801, AA1) or ICAO (e.g. BAW117, EZY801) flight number.");
       return;
     }
 
     setError(null);
+    setWarning(null);
     setIsLookingUp(true);
 
     try {
       const res = await fetch(
         `/api/flights?flight=${encodeURIComponent(code)}`
       );
-      const data = (await res.json()) as {
-        leg?: FlightLeg;
-        error?: string;
-      };
-
-      if (!res.ok || !data.leg) {
-        setError(data.error ?? "Flight not found in AviationStack.");
+      const text = await res.text();
+      let data: { leg?: FlightLeg; error?: string; warning?: string } = {};
+      try {
+        data = JSON.parse(text) as typeof data;
+      } catch {
+        setError(`Server returned an unexpected response (HTTP ${res.status}).`);
         return;
       }
 
-      setLegs((prev) => [...prev, data.leg!]);
+      if (!res.ok || !data.leg) {
+        setError(data.error ?? `Flight lookup failed (HTTP ${res.status}).`);
+        return;
+      }
+
+      const incoming = data.leg;
+      const isDuplicate = legs.some(
+        (existing) =>
+          existing.flightNumber === incoming.flightNumber &&
+          existing.scheduledDepartureUtc === incoming.scheduledDepartureUtc
+      );
+      if (isDuplicate) {
+        setError(`${incoming.flightNumber} is already in this itinerary.`);
+        return;
+      }
+
+      setLegs((prev) => [...prev, incoming]);
+      if (data.warning) setWarning(data.warning);
       setFlightInput("");
     } catch {
-      setError("Network error while fetching live flight data.");
+      setError("Network error while fetching live flight data. Check your connection.");
     } finally {
       setIsLookingUp(false);
     }
+  }
+
+  function handleSortByTime() {
+    setLegs((prev) =>
+      [...prev].sort(
+        (a, b) =>
+          new Date(a.scheduledDepartureUtc).getTime() -
+          new Date(b.scheduledDepartureUtc).getTime()
+      )
+    );
   }
 
   function handleRemoveLeg(legId: string) {
@@ -87,6 +171,9 @@ export default function CustomJourneyModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="custom-journey-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
         <div className="flex items-center justify-between">
@@ -110,11 +197,26 @@ export default function CustomJourneyModal({
         </div>
 
         <div className="mt-4 flex flex-col gap-3.5">
+          {!aviationStackConfigured && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span>
+                <span className="font-semibold">AVIATIONSTACK_API_KEY</span> is not
+                configured on the server yet. Add it in Vercel Environment Variables
+                and redeploy to look up live flights.
+              </span>
+            </div>
+          )}
+
           <div>
-            <label className="text-xs font-medium text-slate-300">
+            <label
+              htmlFor="traveler-name-input"
+              className="text-xs font-medium text-slate-300"
+            >
               Traveler Name
             </label>
             <input
+              id="traveler-name-input"
               type="text"
               value={travelerName}
               onChange={(e) => setTravelerName(e.target.value)}
@@ -124,15 +226,21 @@ export default function CustomJourneyModal({
           </div>
 
           <form onSubmit={handleAddLiveFlight}>
-            <label className="text-xs font-medium text-slate-300">
-              Add Live Flight Leg (IATA Flight Number)
+            <label
+              htmlFor="flight-code-input"
+              className="text-xs font-medium text-slate-300"
+            >
+              Add Live Flight Leg (IATA or ICAO)
             </label>
             <div className="mt-1 flex gap-2">
               <input
+                id="flight-code-input"
                 type="text"
                 value={flightInput}
                 onChange={(e) => setFlightInput(e.target.value)}
-                placeholder="e.g. BA117, EZY801, AA1"
+                placeholder="e.g. BA117, U2801, EZY801"
+                autoComplete="off"
+                autoCapitalize="characters"
                 className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
               />
               <button
@@ -149,8 +257,8 @@ export default function CustomJourneyModal({
               </button>
             </div>
             <p className="mt-1 text-[11px] text-slate-400">
-              Add flights in order (Leg 1, then Leg 2, etc.) to automatically
-              calculate connection risk.
+              Supports passenger IATA codes (U2801, FR123, BA117) and ICAO callsigns
+              (EZY801, RYR123, BAW117).
             </p>
           </form>
 
@@ -160,12 +268,38 @@ export default function CustomJourneyModal({
             </p>
           )}
 
-          {/* Added Live Legs List */}
+          {warning && (
+            <p className="rounded-lg border border-amber-500/30 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
+              {warning}
+            </p>
+          )}
+
           {legs.length > 0 && (
             <div className="flex flex-col gap-2">
-              <span className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                Itinerary ({legs.length} {legs.length === 1 ? "leg" : "legs"})
-              </span>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                  Itinerary ({legs.length} {legs.length === 1 ? "leg" : "legs"})
+                </span>
+                {hasOrderIssue && (
+                  <button
+                    type="button"
+                    onClick={handleSortByTime}
+                    className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                  >
+                    <ArrowDownUp className="h-3 w-3" />
+                    Sort by time
+                  </button>
+                )}
+              </div>
+
+              {(hasOrderIssue || hasAirportGap) && (
+                <p className="rounded-lg border border-amber-500/30 bg-amber-950/35 px-2.5 py-1.5 text-[11px] text-amber-200">
+                  {hasOrderIssue
+                    ? "Legs appear out of chronological order."
+                    : "Consecutive legs use different airports (self-transfer ground transport will be factored in)."}
+                </p>
+              )}
+
               {legs.map((leg, index) => (
                 <div
                   key={leg.id}
@@ -182,7 +316,8 @@ export default function CustomJourneyModal({
                       </span>
                     </div>
                     <p className="mt-0.5 text-[11px] text-slate-400">
-                      {leg.airline} · {leg.status.replace("_", " ")}
+                      {formatShortLocal(leg.scheduledDepartureUtc, leg.originTimezone)}{" "}
+                      · {leg.status.replace("_", " ")}
                       {leg.delayMinutes > 0 ? ` (+${leg.delayMinutes}m)` : ""}
                     </p>
                   </div>

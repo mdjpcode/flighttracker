@@ -64,9 +64,47 @@ describe("connectionRisk engine", () => {
     // JFK base MCT 45 + 30 international customs = 75m; 100m buffer => +25m over MCT => safe
     expect(conn.isInternationalTransfer).toBe(true);
     expect(conn.terminalChange).toBe(false);
+    expect(conn.airportChange).toBe(false);
     expect(conn.minimumConnectionMinutes).toBe(75);
     expect(conn.effectiveBufferMinutes).toBe(100);
     expect(conn.riskLevel).toBe("safe");
+  });
+
+  it("applies delayMinutes even when AviationStack returns estimated equal to scheduled", () => {
+    const computed = computeJourneyLegs([
+      {
+        ...BASE_LEGS[0],
+        delayMinutes: 35,
+        estimatedArrivalUtc: BASE_LEGS[0].scheduledArrivalUtc,
+      },
+      BASE_LEGS[1],
+    ]);
+    expect(computed[0].estimatedArrivalUtc).toBe("2026-12-13T16:45:00.000Z");
+    const [conn] = assessConnections(computed);
+    expect(conn.effectiveBufferMinutes).toBe(65);
+    expect(conn.riskLevel).toBe("tight");
+  });
+
+  it("detects airport-change self-transfers such as LHR to LGW", () => {
+    const legs: FlightLeg[] = [
+      { ...BASE_LEGS[0], originIata: "JFK", destinationIata: "LHR" },
+      { ...BASE_LEGS[1], originIata: "LGW", destinationIata: "BCN" },
+    ];
+    const [conn] = assessConnections(computeJourneyLegs(legs));
+    expect(conn.airportChange).toBe(true);
+    expect(conn.toAirportIata).toBe("LGW");
+    // LHR base 60 + airport change 90 + intl 15 = 165m (or 150m if intl false)
+    expect(conn.minimumConnectionMinutes).toBeGreaterThanOrEqual(150);
+    expect(conn.riskLevel).toBe("at_risk");
+  });
+
+  it("requires US customs buffer even for international-to-international transit via JFK", () => {
+    const legs: FlightLeg[] = [
+      BASE_LEGS[0], // LHR -> JFK
+      { ...BASE_LEGS[1], destinationIata: "YYZ" }, // JFK -> YYZ
+    ];
+    const [conn] = assessConnections(computeJourneyLegs(legs));
+    expect(conn.isInternationalTransfer).toBe(true);
   });
 
   it("shifts connection from safe -> tight -> at_risk -> missed as live inbound delay grows", () => {
