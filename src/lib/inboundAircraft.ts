@@ -1,14 +1,16 @@
 import { fetchAdsbLolByAircraft, type AdsbLolMatch } from "./adsbLol";
 import { lookupAircraftEnrichment } from "./aircraftEnrichment";
 import { lookupAirportServer } from "./airportLookup";
+import { findNearestAirport } from "./airports";
 import { greatCircleDistanceNm } from "./flightMath";
 import { fetchWithTimeout, safeReadJson } from "./http";
-import type { Airport, InboundAircraftStatus } from "./types";
+import { normalizeRegistration } from "./inboundHelpers";
+import type { Airport, InboundAircraftStatus, InboundAirportRef } from "./types";
 
 const NM_TO_MILES = 1.15078;
 const AT_ORIGIN_RADIUS_MILES = 6;
+const NEAR_AIRPORT_RADIUS_MILES = 12;
 const HEX_PATTERN = /^[0-9A-F]{6}$/;
-const REG_PATTERN = /^[A-Z0-9-]{2,12}$/;
 
 interface AirLabsLiveFlightItem {
   reg_number?: string | null;
@@ -21,10 +23,45 @@ interface AirLabsLiveFlightItem {
   status?: string | null;
   alt?: number | null;
   speed?: number | null;
+  dir?: number | null;
+  updated?: number | null;
 }
 
 interface AirLabsFlightsResponse {
   response?: AirLabsLiveFlightItem[];
+}
+
+function toAirportRef(airport: Airport): InboundAirportRef {
+  return {
+    iata: airport.iata,
+    city: airport.city,
+    name: airport.name,
+  };
+}
+
+function estimateMinutesRemaining(distNm: number, groundSpeedKts: number): number | undefined {
+  if (!Number.isFinite(distNm) || !Number.isFinite(groundSpeedKts)) return undefined;
+  if (distNm <= 0 || groundSpeedKts < 80) return undefined;
+  return Math.max(1, Math.round((distNm / groundSpeedKts) * 60));
+}
+
+function computeRouteProgressPct(
+  lat: number,
+  lon: number,
+  routeOrigin?: Airport | null,
+  routeDest?: Airport | null
+): number | undefined {
+  if (!routeOrigin || !routeDest) return undefined;
+  const totalNm = greatCircleDistanceNm(
+    routeOrigin.lat,
+    routeOrigin.lon,
+    routeDest.lat,
+    routeDest.lon
+  );
+  if (!Number.isFinite(totalNm) || totalNm < 10) return undefined;
+  const remainingNm = greatCircleDistanceNm(lat, lon, routeDest.lat, routeDest.lon);
+  const rawPct = Math.round(((totalNm - remainingNm) / totalNm) * 100);
+  return Math.min(98, Math.max(2, rawPct));
 }
 
 export function classifyInboundPosition(params: {
@@ -34,6 +71,9 @@ export function classifyInboundPosition(params: {
   match: AdsbLolMatch;
   routeOriginIata?: string;
   routeDestIata?: string;
+  routeOriginAirport?: Airport | null;
+  routeDestAirport?: Airport | null;
+  currentAirport?: Airport | null;
   nowMs?: number;
 }): InboundAircraftStatus {
   const {
@@ -43,18 +83,20 @@ export function classifyInboundPosition(params: {
     match,
     routeOriginIata,
     routeDestIata,
+    routeOriginAirport,
+    routeDestAirport,
+    currentAirport,
     nowMs = Date.now(),
   } = params;
 
   const reg = match.registration ?? registration;
-  const distMiles = Math.round(
-    greatCircleDistanceNm(
-      match.livePosition.lat,
-      match.livePosition.lon,
-      origin.lat,
-      origin.lon
-    ) * NM_TO_MILES
+  const distNm = greatCircleDistanceNm(
+    match.livePosition.lat,
+    match.livePosition.lon,
+    origin.lat,
+    origin.lon
   );
+  const distMiles = Math.round(distNm * NM_TO_MILES);
   const onGround =
     match.onGround ??
     (match.livePosition.altitudeFt <= 0 && match.livePosition.groundSpeedKts < 45);
@@ -63,19 +105,36 @@ export function classifyInboundPosition(params: {
     routeOriginIata && routeDestIata ? `${routeOriginIata} → ${routeDestIata}` : undefined;
   const checkedAtUtc = new Date(nowMs).toISOString();
   const planeLabel = reg && reg !== "N/A" ? reg : "Assigned aircraft";
+  const altitudeFt = onGround ? 0 : Math.max(0, Math.round(match.livePosition.altitudeFt));
+  const groundSpeedKts = Math.max(0, Math.round(match.livePosition.groundSpeedKts));
+  const headingDeg = Math.round(((match.livePosition.headingDeg % 360) + 360) % 360);
+  const positionUpdatedAtUtc = match.livePosition.updatedAtUtc;
+
+  const common = {
+    originIata: origin.iata,
+    registration: reg,
+    currentCallsign,
+    previousRoute,
+    routeOriginIata,
+    routeDestIata,
+    distanceMiles: distMiles,
+    altitudeFt,
+    groundSpeedKts,
+    headingDeg,
+    onGround,
+    positionUpdatedAtUtc,
+    source: "adsb.lol" as const,
+    checkedAtUtc,
+  };
 
   if (onGround && distMiles <= AT_ORIGIN_RADIUS_MILES) {
     return {
+      ...common,
       state: "at_origin",
-      headline: `Plane is at ${origin.iata}`,
-      detail: `${planeLabel} is on the ground at ${origin.city} (${origin.iata}).`,
-      registration: reg,
-      currentCallsign,
-      previousRoute,
-      distanceMiles: distMiles,
-      onGround: true,
-      source: "adsb.lol",
-      checkedAtUtc,
+      currentAirport: toAirportRef(origin),
+      routeProgressPct: 100,
+      headline: `Plane is at ${origin.city} (${origin.iata})`,
+      detail: `${planeLabel} is on the ground at ${origin.city} (${origin.iata})${previousRoute ? ` after ${previousRoute}` : ""}.`,
     };
   }
 
@@ -91,39 +150,81 @@ export function classifyInboundPosition(params: {
     const flightText = currentCallsign
       ? `${currentCallsign}${previousRoute ? ` (${previousRoute})` : ""}`
       : planeLabel;
+    const estimatedMinutesOut = headingToOrigin
+      ? estimateMinutesRemaining(distNm, groundSpeedKts)
+      : undefined;
+    const routeProgressPct = computeRouteProgressPct(
+      match.livePosition.lat,
+      match.livePosition.lon,
+      routeOriginAirport,
+      headingToOrigin ? origin : routeDestAirport
+    );
+
+    if (headingToOrigin) {
+      return {
+        ...common,
+        state: "approaching",
+        estimatedMinutesOut,
+        routeProgressPct,
+        headline: "Inbound plane is on its way",
+        detail: `${flightText} is airborne ${distMiles} mi from ${origin.iata}${estimatedMinutesOut ? ` (~${estimatedMinutesOut} min est.)` : ""}.`,
+      };
+    }
+
     return {
-      state: headingToOrigin ? "approaching" : "elsewhere",
-      headline: headingToOrigin
-        ? `Inbound plane airborne · ${distMiles} mi away`
+      ...common,
+      state: "elsewhere",
+      routeProgressPct,
+      headline: previousRoute
+        ? `Plane is flying ${previousRoute}`
         : `Plane airborne elsewhere · ${distMiles} mi away`,
-      detail: headingToOrigin
-        ? `${flightText} is in the air heading towards ${origin.iata}.`
-        : `${flightText} is currently airborne ${distMiles} mi from ${origin.iata} — not confirmed on the way yet.`,
-      registration: reg,
-      currentCallsign,
-      previousRoute,
-      distanceMiles: distMiles,
-      onGround: false,
-      source: "adsb.lol",
-      checkedAtUtc,
+      detail: `${flightText} is airborne ${distMiles} mi from ${origin.iata} — not confirmed on the way yet.`,
     };
   }
 
-  const locationNote = onGround
-    ? `${planeLabel} is on the ground ${distMiles} mi from ${origin.iata}`
-    : `${planeLabel} is airborne ${distMiles} mi from ${origin.iata}`;
+  if (onGround) {
+    const detectedAirport =
+      currentAirport ??
+      findNearestAirport(
+        match.livePosition.lat,
+        match.livePosition.lon,
+        NEAR_AIRPORT_RADIUS_MILES
+      )?.airport ??
+      null;
+
+    if (detectedAirport && detectedAirport.iata !== origin.iata) {
+      return {
+        ...common,
+        state: "elsewhere",
+        currentAirport: toAirportRef(detectedAirport),
+        headline: `Plane is parked at ${detectedAirport.city} (${detectedAirport.iata})`,
+        detail: `${planeLabel} is on the ground ${distMiles} mi from ${origin.iata}${previousRoute ? ` (${previousRoute})` : ""}. Watch for knock-on departure delay.`,
+      };
+    }
+
+    return {
+      ...common,
+      state: "elsewhere",
+      headline: `Plane not at ${origin.iata} yet`,
+      detail: `${planeLabel} is on the ground ${distMiles} mi from ${origin.iata}${previousRoute ? ` (${previousRoute})` : ""}. Watch for knock-on departure delay.`,
+    };
+  }
+
+  const routeProgressPct = computeRouteProgressPct(
+    match.livePosition.lat,
+    match.livePosition.lon,
+    routeOriginAirport,
+    routeDestAirport
+  );
 
   return {
+    ...common,
     state: "elsewhere",
-    headline: `Plane not at ${origin.iata} yet`,
-    detail: `${locationNote}${previousRoute ? ` (${previousRoute})` : ""}. Watch for knock-on departure delay.`,
-    registration: reg,
-    currentCallsign,
-    previousRoute,
-    distanceMiles: distMiles,
-    onGround,
-    source: "adsb.lol",
-    checkedAtUtc,
+    routeProgressPct,
+    headline: previousRoute
+      ? `Plane is flying ${previousRoute}`
+      : `Plane not at ${origin.iata} yet`,
+    detail: `${planeLabel} is airborne ${distMiles} mi from ${origin.iata}${previousRoute ? ` (${previousRoute})` : ""}. Watch for knock-on departure delay.`,
   };
 }
 
@@ -158,58 +259,95 @@ async function lookupAirLabsByRegistration(
       Number.isFinite(active.lat) &&
       typeof active.lng === "number" &&
       Number.isFinite(active.lng);
-    const distMiles = hasCoords
-      ? Math.round(
-          greatCircleDistanceNm(active.lat!, active.lng!, origin.lat, origin.lon) *
-            NM_TO_MILES
-        )
+    const distNm = hasCoords
+      ? greatCircleDistanceNm(active.lat!, active.lng!, origin.lat, origin.lon)
       : undefined;
+    const distMiles = distNm !== undefined ? Math.round(distNm * NM_TO_MILES) : undefined;
+    const altitudeFt =
+      typeof active.alt === "number" && Number.isFinite(active.alt) && active.alt > 0
+        ? Math.round(active.alt * 3.28084)
+        : undefined;
+    const groundSpeedKts =
+      typeof active.speed === "number" && Number.isFinite(active.speed) && active.speed > 0
+        ? Math.round(active.speed * 0.539957)
+        : undefined;
+    const headingDeg =
+      typeof active.dir === "number" && Number.isFinite(active.dir)
+        ? Math.round(((active.dir % 360) + 360) % 360)
+        : undefined;
+    const positionUpdatedAtUtc =
+      typeof active.updated === "number" && Number.isFinite(active.updated) && active.updated > 0
+        ? new Date(active.updated * 1000).toISOString()
+        : undefined;
     const status = (active.status ?? "").toLowerCase();
+
+    const common = {
+      originIata: origin.iata,
+      registration: reg,
+      currentCallsign,
+      previousRoute,
+      routeOriginIata: dep,
+      routeDestIata: arr,
+      distanceMiles: distMiles,
+      altitudeFt: status === "landed" || status === "scheduled" ? 0 : altitudeFt,
+      groundSpeedKts: status === "landed" || status === "scheduled" ? 0 : groundSpeedKts,
+      headingDeg,
+      positionUpdatedAtUtc,
+      source: "airlabs" as const,
+      checkedAtUtc,
+    };
 
     if (arr === origin.iata && status === "landed") {
       return {
+        ...common,
         state: "at_origin",
-        headline: `Plane is at ${origin.iata}`,
-        detail: `${reg} has landed at ${origin.iata}${previousRoute ? ` from ${dep}` : ""}.`,
-        registration: reg,
-        currentCallsign,
-        previousRoute,
-        distanceMiles: distMiles,
+        currentAirport: toAirportRef(origin),
+        routeProgressPct: 100,
+        headline: `Plane is at ${origin.city} (${origin.iata})`,
+        detail: `${reg} has landed at ${origin.city} (${origin.iata})${dep ? ` from ${dep}` : ""}.`,
         onGround: true,
-        source: "airlabs",
-        checkedAtUtc,
       };
     }
 
     if (arr === origin.iata && status === "en-route") {
+      const estimatedMinutesOut =
+        distNm !== undefined && groundSpeedKts !== undefined
+          ? estimateMinutesRemaining(distNm, groundSpeedKts)
+          : undefined;
       return {
+        ...common,
         state: "approaching",
-        headline:
-          distMiles !== undefined
-            ? `Inbound plane airborne · ${distMiles} mi away`
-            : `Inbound plane airborne`,
-        detail: `${currentCallsign ?? reg}${previousRoute ? ` (${previousRoute})` : ""} is on its way to ${origin.iata}.`,
-        registration: reg,
-        currentCallsign,
-        previousRoute,
-        distanceMiles: distMiles,
+        estimatedMinutesOut,
+        headline: "Inbound plane is on its way",
+        detail: `${currentCallsign ?? reg}${previousRoute ? ` (${previousRoute})` : ""} is on its way to ${origin.iata}${distMiles !== undefined ? ` (${distMiles} mi away)` : ""}.`,
         onGround: false,
-        source: "airlabs",
-        checkedAtUtc,
       };
     }
 
+    const onGround = status === "landed" || status === "scheduled";
+    let currentAirport: InboundAirportRef | undefined;
+    if (onGround && hasCoords) {
+      const nearest = findNearestAirport(
+        active.lat!,
+        active.lng!,
+        NEAR_AIRPORT_RADIUS_MILES
+      );
+      if (nearest && nearest.airport.iata !== origin.iata) {
+        currentAirport = toAirportRef(nearest.airport);
+      }
+    }
+
     return {
+      ...common,
       state: "elsewhere",
-      headline: `Plane not at ${origin.iata} yet`,
+      currentAirport,
+      headline: currentAirport
+        ? `Plane is parked at ${currentAirport.city} (${currentAirport.iata})`
+        : previousRoute && !onGround
+          ? `Plane is flying ${previousRoute}`
+          : `Plane not at ${origin.iata} yet`,
       detail: `${reg} is assigned to ${currentCallsign ?? "another flight"}${previousRoute ? ` (${previousRoute})` : ""}${distMiles !== undefined ? `, ${distMiles} mi away` : ""}.`,
-      registration: reg,
-      currentCallsign,
-      previousRoute,
-      distanceMiles: distMiles,
-      onGround: status === "landed" || status === "scheduled",
-      source: "airlabs",
-      checkedAtUtc,
+      onGround,
     };
   } catch {
     return null;
@@ -229,17 +367,18 @@ export async function checkInboundAircraft(params: {
   const nowMs = Date.now();
   const checkedAtUtc = new Date(nowMs).toISOString();
   const originIata = params.originIata.trim().toUpperCase();
-  const rawReg = params.registration?.trim().toUpperCase() ?? "";
+  const reg = normalizeRegistration(params.registration);
   const rawHex = params.hex?.trim().toUpperCase() ?? "";
-  const reg = rawReg !== "N/A" && REG_PATTERN.test(rawReg) ? rawReg : undefined;
   const hex = HEX_PATTERN.test(rawHex) ? rawHex : undefined;
 
   if (!reg && !hex) {
     return {
       state: "unavailable",
+      reason: "unassigned",
+      originIata,
       headline: "Aircraft not assigned yet",
       detail:
-        "Airlines typically assign the tail number 2–12 hours before takeoff. Refresh closer to departure to check if the plane has arrived.",
+        "Airlines usually assign the tail number 2–12 hours before takeoff. Add one below if you know it, or check back closer to departure.",
       checkedAtUtc,
     };
   }
@@ -248,6 +387,8 @@ export async function checkInboundAircraft(params: {
   if (!origin) {
     return {
       state: "unavailable",
+      reason: "unknown_origin",
+      originIata,
       headline: "Unable to check aircraft location",
       detail: `Coordinates unavailable for ${originIata}.`,
       registration: reg,
@@ -269,6 +410,50 @@ export async function checkInboundAircraft(params: {
       routeDestIata = enrich?.route?.destIata;
     }
 
+    const [routeOriginAirport, routeDestAirport] = await Promise.all([
+      routeOriginIata ? lookupAirportServer(routeOriginIata) : Promise.resolve(null),
+      routeDestIata
+        ? routeDestIata === origin.iata
+          ? Promise.resolve(origin)
+          : lookupAirportServer(routeDestIata)
+        : Promise.resolve(null),
+    ]);
+
+    const onGround =
+      adsbMatch.onGround ??
+      (adsbMatch.livePosition.altitudeFt <= 0 &&
+        adsbMatch.livePosition.groundSpeedKts < 45);
+
+    let currentAirport: Airport | null = null;
+    if (onGround) {
+      currentAirport =
+        findNearestAirport(
+          adsbMatch.livePosition.lat,
+          adsbMatch.livePosition.lon,
+          NEAR_AIRPORT_RADIUS_MILES
+        )?.airport ?? null;
+
+      // Fall back to route airports in case aircraft is parked outside the curated hub list
+      if (!currentAirport) {
+        const candidates = [routeDestAirport, routeOriginAirport].filter(
+          (a): a is Airport => Boolean(a)
+        );
+        for (const candidate of candidates) {
+          const miles =
+            greatCircleDistanceNm(
+              adsbMatch.livePosition.lat,
+              adsbMatch.livePosition.lon,
+              candidate.lat,
+              candidate.lon
+            ) * NM_TO_MILES;
+          if (miles <= NEAR_AIRPORT_RADIUS_MILES) {
+            currentAirport = candidate;
+            break;
+          }
+        }
+      }
+    }
+
     return classifyInboundPosition({
       origin,
       registration: reg,
@@ -276,6 +461,9 @@ export async function checkInboundAircraft(params: {
       match: adsbMatch,
       routeOriginIata,
       routeDestIata,
+      routeOriginAirport,
+      routeDestAirport,
+      currentAirport,
       nowMs,
     });
   }
@@ -287,8 +475,11 @@ export async function checkInboundAircraft(params: {
 
   return {
     state: "unavailable",
-    headline: "Plane position not live yet",
-    detail: `${reg ?? hex} isn't transmitting live right now — it may be parked with power off at the gate or between sectors.`,
+    reason: "no_signal",
+    originIata: origin.iata,
+    headline: `No live signal for ${reg ?? hex}`,
+    detail:
+      "It may be parked powered off between flights. Check Flightradar24 for recent history, or re-check shortly.",
     registration: reg,
     checkedAtUtc,
   };

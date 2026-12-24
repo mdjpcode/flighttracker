@@ -74,4 +74,27 @@ describe("storage sanitization", () => {
     expect(journey.id).toBe("j-legacy");
     expect("separateTickets" in journey).toBe(false);
   });
+
+  it("normalizes valid manualRegistration and drops invalid values", () => {
+    const base = {
+      flightNumber: "KL1072",
+      originIata: "MAN",
+      destinationIata: "AMS",
+      scheduledDepartureUtc: "2026-12-24T06:00:00.000Z",
+      scheduledArrivalUtc: "2026-12-24T07:20:00.000Z",
+    };
+    const [journey] = sanitizeSavedJourneys([
+      {
+        id: "j-reg",
+        legs: [
+          { ...base, id: "l-valid", manualRegistration: " ph-exa " },
+          { ...base, id: "l-invalid", manualRegistration: "bad tail!!" },
+          { ...base, id: "l-na", manualRegistration: "N/A" },
+        ],
+      },
+    ]);
+    expect(journey.legs[0].manualRegistration).toBe("PH-EXA");
+    expect(journey.legs[1].manualRegistration).toBeUndefined();
+    expect(journey.legs[2].manualRegistration).toBeUndefined();
+  });
 });

@@ -14,7 +14,6 @@ import {
   Globe,
   Loader2,
   Plane,
-  PlaneLanding,
   Plus,
   RefreshCw,
   Share2,
@@ -37,6 +36,7 @@ import type {
   LivePositionSource,
 } from "@/lib/types";
 import AircraftDetailsCard from "./AircraftDetailsCard";
+import InboundAircraftCard from "./InboundAircraftCard";
 import JourneySetupForm from "./JourneySetupForm";
 import WeatherStrip from "./WeatherStrip";
 
@@ -62,6 +62,9 @@ interface JourneyPanelProps {
   weatherError?: string | null;
   inboundByLegId: Record<string, InboundAircraftStatus | undefined>;
   inboundLoadingLegIds: Set<string>;
+  inboundErrorByLegId: Record<string, string | null | undefined>;
+  onCheckInbound: (legId: string) => void;
+  onSaveManualTail: (legId: string, registration: string | null) => void;
   enrichmentByLegId: Record<string, AircraftEnrichment | null>;
   enrichmentLoadingLegId: string | null;
   cphTransfer?: CphTransferInfo | null;
@@ -86,68 +89,6 @@ function BufferIcon({ level }: { level: ConnectionRiskLevel }) {
     return <AlertTriangle className="h-10 w-10 shrink-0 text-md-amber" />;
   }
   return <XCircle className="h-10 w-10 shrink-0 text-md-error" />;
-}
-
-function InboundAircraftStrip({
-  status,
-  loading,
-}: {
-  status?: InboundAircraftStatus;
-  loading: boolean;
-}) {
-  if (loading && !status) {
-    return (
-      <div className="mt-3 flex items-center gap-2 rounded-2xl bg-md-surface-container-high px-3.5 py-2.5 text-xs text-md-on-surface-variant">
-        <Loader2 className="h-3.5 w-3.5 animate-spin text-md-primary" />
-        <span>Checking if the plane has arrived…</span>
-      </div>
-    );
-  }
-
-  if (!status) return null;
-
-  const styleMap: Record<
-    InboundAircraftStatus["state"],
-    { box: string; icon: React.ReactNode }
-  > = {
-    at_origin: {
-      box: "bg-md-ok-container/75 text-md-on-ok-container",
-      icon: <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-md-ok" />,
-    },
-    approaching: {
-      box: "bg-md-primary-container/75 text-md-on-primary-container",
-      icon: <PlaneLanding className="mt-0.5 h-4 w-4 shrink-0 text-md-primary" />,
-    },
-    elsewhere: {
-      box: "bg-md-amber-container/80 text-md-on-amber-container",
-      icon: <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-md-amber" />,
-    },
-    unavailable: {
-      box: "bg-md-surface-container-high text-md-on-surface-variant",
-      icon: <PlaneLanding className="mt-0.5 h-4 w-4 shrink-0 opacity-70" />,
-    },
-  };
-
-  const s = styleMap[status.state];
-
-  return (
-    <div className={`mt-3 flex items-start gap-2.5 rounded-2xl px-3.5 py-2.5 ${s.box}`}>
-      {s.icon}
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <span className="text-xs font-medium">{status.headline}</span>
-          {status.source && (
-            <span className="text-[10px] opacity-75">
-              via {status.source === "adsb.lol" ? "ADSB.lol" : "AirLabs"}
-            </span>
-          )}
-        </div>
-        <p className="mt-0.5 text-[11px] leading-snug opacity-85">
-          {status.detail}
-        </p>
-      </div>
-    </div>
-  );
 }
 
 export function formatAirportTime(
@@ -373,6 +314,9 @@ export default function JourneyPanel({
   weatherError,
   inboundByLegId,
   inboundLoadingLegIds,
+  inboundErrorByLegId,
+  onCheckInbound,
+  onSaveManualTail,
   enrichmentByLegId,
   enrichmentLoadingLegId,
   cphTransfer = null,
@@ -832,9 +776,13 @@ export default function JourneyPanel({
 
               {/* Pre-Departure Inbound Aircraft Check */}
               {showInboundCheck && (
-                <InboundAircraftStrip
+                <InboundAircraftCard
+                  leg={leg}
                   status={inboundByLegId[leg.id]}
                   loading={inboundLoadingLegIds.has(leg.id)}
+                  error={inboundErrorByLegId[leg.id]}
+                  onCheck={onCheckInbound}
+                  onSaveManualTail={onSaveManualTail}
                 />
               )}
 

@@ -1,3 +1,4 @@
+import { greatCircleDistanceNm } from "./flightMath";
 import type { Airport, FlightLeg } from "./types";
 
 type AirportSeed = [
@@ -169,4 +170,26 @@ export function getSchengenCrossing(
 
 export function listAirports(): Airport[] {
   return Object.values(AIRPORTS);
+}
+
+const NM_TO_STATUTE_MILES = 1.15078;
+
+/** Find the closest curated airport within maxRadiusMiles of the given coordinates. */
+export function findNearestAirport(
+  lat: number,
+  lon: number,
+  maxRadiusMiles = 12
+): { airport: Airport; distanceMiles: number } | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+
+  let best: { airport: Airport; distanceMiles: number } | null = null;
+  for (const airport of Object.values(AIRPORTS)) {
+    const distanceMiles =
+      greatCircleDistanceNm(lat, lon, airport.lat, airport.lon) * NM_TO_STATUTE_MILES;
+    if (distanceMiles <= maxRadiusMiles && (!best || distanceMiles < best.distanceMiles)) {
+      best = { airport, distanceMiles };
+    }
+  }
+
+  return best ? { airport: best.airport, distanceMiles: Math.round(best.distanceMiles) } : null;
 }

@@ -112,6 +112,9 @@ export default function FlightTrackerApp() {
   const [inboundLoadingLegIds, setInboundLoadingLegIds] = useState<Set<string>>(
     () => new Set()
   );
+  const [inboundErrorByLegId, setInboundErrorByLegId] = useState<
+    Record<string, string | null | undefined>
+  >({});
   const [inboundRefreshSignal, setInboundRefreshSignal] = useState(0);
   const [cphTransfer, setCphTransfer] = useState<CphTransferInfo | null>(null);
   const [cphTransferLoading, setCphTransferLoading] = useState(false);
@@ -632,25 +635,69 @@ export default function FlightTrackerApp() {
             leg.status === "boarding" ||
             leg.status === "delayed"
         )
-        .map((leg) => ({
-          id: leg.id,
-          originIata: leg.originIata,
-          reg:
+        .map((leg) => {
+          const apiReg =
             leg.registration && leg.registration !== "N/A"
-              ? leg.registration
-              : "",
-          hex: leg.icao24 || leg.livePosition?.icao24 || "",
-          callsign: leg.callsign || "",
-        })),
+              ? leg.registration.trim().toUpperCase()
+              : "";
+          const manualReg = leg.manualRegistration?.trim().toUpperCase() || "";
+          const effectiveReg = manualReg || apiReg;
+          // Do not fall back to the API's hex if the user overrode the tail number
+          const useApiHex = !manualReg || manualReg === apiReg;
+
+          return {
+            id: leg.id,
+            originIata: leg.originIata,
+            reg: effectiveReg,
+            hex: useApiHex ? leg.icao24 || leg.livePosition?.icao24 || "" : "",
+            callsign: leg.callsign || "",
+          };
+        }),
     [computedLegs]
   );
 
   const inboundTargetsKey = useMemo(
     () =>
       inboundLegTargets
-        .map((t) => `${t.id}:${t.originIata}:${t.reg}:${t.hex}`)
+        .map((t) => `${t.id}:${t.originIata}:${t.reg}:${t.hex}:${t.callsign}`)
         .join("|"),
     [inboundLegTargets]
+  );
+
+  const fetchInboundTarget = useCallback(
+    async (target: {
+      id: string;
+      originIata: string;
+      reg: string;
+      hex: string;
+      callsign: string;
+    }): Promise<{ id: string; status?: InboundAircraftStatus; error?: string }> => {
+      const query = new URLSearchParams({ origin: target.originIata });
+      if (target.reg) query.set("reg", target.reg);
+      if (target.hex) query.set("hex", target.hex);
+      if (target.callsign) query.set("callsign", target.callsign);
+
+      try {
+        const res = await fetch(`/api/inbound?${query.toString()}`);
+        const data = (await res.json().catch(() => ({}))) as {
+          inbound?: InboundAircraftStatus;
+          error?: string;
+        };
+        if (!res.ok || !data.inbound) {
+          return {
+            id: target.id,
+            error: data.error ?? `Unable to check plane location (HTTP ${res.status}).`,
+          };
+        }
+        return { id: target.id, status: data.inbound };
+      } catch {
+        return {
+          id: target.id,
+          error: "Network error while checking aircraft location.",
+        };
+      }
+    },
+    []
   );
 
   useEffect(() => {
@@ -661,30 +708,20 @@ export default function FlightTrackerApp() {
       if (cancelled) return;
       setInboundLoadingLegIds(new Set(inboundLegTargets.map((t) => t.id)));
 
-      const updates = await Promise.all(
-        inboundLegTargets.map(async (target) => {
-          const query = new URLSearchParams({ origin: target.originIata });
-          if (target.reg) query.set("reg", target.reg);
-          if (target.hex) query.set("hex", target.hex);
-          if (target.callsign) query.set("callsign", target.callsign);
-
-          try {
-            const res = await fetch(`/api/inbound?${query.toString()}`);
-            const data = (await res.json().catch(() => ({}))) as {
-              inbound?: InboundAircraftStatus;
-            };
-            return { id: target.id, status: res.ok ? data.inbound : undefined };
-          } catch {
-            return { id: target.id, status: undefined };
-          }
-        })
-      );
+      const updates = await Promise.all(inboundLegTargets.map(fetchInboundTarget));
 
       if (cancelled) return;
       setInboundByLegId((prev) => {
         const next = { ...prev };
         for (const item of updates) {
           if (item.status) next[item.id] = item.status;
+        }
+        return next;
+      });
+      setInboundErrorByLegId((prev) => {
+        const next = { ...prev };
+        for (const item of updates) {
+          next[item.id] = item.error ?? null;
         }
         return next;
       });
@@ -695,7 +732,60 @@ export default function FlightTrackerApp() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inboundTargetsKey, inboundRefreshSignal]);
+  }, [inboundTargetsKey, inboundRefreshSignal, fetchInboundTarget]);
+
+  const handleCheckInboundLeg = useCallback(
+    async (legId: string) => {
+      const target = inboundLegTargets.find((t) => t.id === legId);
+      if (!target) return;
+
+      setInboundLoadingLegIds((prev) => {
+        const next = new Set(prev);
+        next.add(legId);
+        return next;
+      });
+      setInboundErrorByLegId((prev) => ({ ...prev, [legId]: null }));
+
+      const result = await fetchInboundTarget(target);
+
+      if (result.status) {
+        setInboundByLegId((prev) => ({ ...prev, [legId]: result.status }));
+      }
+      setInboundErrorByLegId((prev) => ({ ...prev, [legId]: result.error ?? null }));
+      setInboundLoadingLegIds((prev) => {
+        const next = new Set(prev);
+        next.delete(legId);
+        return next;
+      });
+    },
+    [inboundLegTargets, fetchInboundTarget]
+  );
+
+  const handleSaveManualTail = useCallback(
+    (legId: string, registration: string | null) => {
+      setInboundErrorByLegId((prev) => ({ ...prev, [legId]: null }));
+      setInboundByLegId((prev) => {
+        if (!(legId in prev)) return prev;
+        const next = { ...prev };
+        delete next[legId];
+        return next;
+      });
+      setJourneys((prev) =>
+        prev.map((j) => ({
+          ...j,
+          legs: j.legs.map((leg) =>
+            leg.id !== legId
+              ? leg
+              : {
+                  ...leg,
+                  manualRegistration: registration ?? undefined,
+                }
+          ),
+        }))
+      );
+    },
+    []
+  );
 
   const handleShareJourney = useCallback(async () => {
     if (!currentJourney) return;
@@ -742,6 +832,7 @@ export default function FlightTrackerApp() {
       setWeatherList([]);
       setWeatherError(null);
       setInboundByLegId({});
+      setInboundErrorByLegId({});
       setCphTransfer(null);
       setCphTransferError(null);
       setBanner(null);
@@ -756,6 +847,7 @@ export default function FlightTrackerApp() {
     setWeatherList([]);
     setWeatherError(null);
     setInboundByLegId({});
+    setInboundErrorByLegId({});
     setCphTransfer(null);
     setCphTransferError(null);
     setBanner(null);
@@ -771,6 +863,7 @@ export default function FlightTrackerApp() {
         setWeatherList([]);
         setWeatherError(null);
         setInboundByLegId({});
+        setInboundErrorByLegId({});
         setCphTransfer(null);
         setCphTransferError(null);
       }
@@ -820,7 +913,11 @@ export default function FlightTrackerApp() {
               }
               if (data.livePositionSource === "adsb.lol") sourcesUsed.add("ADSB.lol");
               if (data.warning) warnings.push(`${leg.flightNumber}: ${data.warning}`);
-              return { ...data.leg, id: leg.id };
+              return {
+                ...data.leg,
+                id: leg.id,
+                manualRegistration: leg.manualRegistration,
+              };
             }
             failures.push(
               `${leg.flightNumber}: ${data.error ?? `HTTP ${res.status}`}`
@@ -1035,6 +1132,9 @@ export default function FlightTrackerApp() {
               weatherError={weatherError}
               inboundByLegId={inboundByLegId}
               inboundLoadingLegIds={inboundLoadingLegIds}
+              inboundErrorByLegId={inboundErrorByLegId}
+              onCheckInbound={handleCheckInboundLeg}
+              onSaveManualTail={handleSaveManualTail}
               enrichmentByLegId={enrichmentByLegId}
               enrichmentLoadingLegId={enrichmentLoadingLegId}
               cphTransfer={cphTransfer}

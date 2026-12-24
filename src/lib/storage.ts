@@ -1,3 +1,4 @@
+import { normalizeRegistration } from "./inboundHelpers";
 import type { Airport, FlightLeg, FlightStatus, Journey, LivePosition } from "./types";
 
 const VALID_STATUSES = new Set<FlightStatus>([
@@ -150,6 +151,9 @@ function sanitizeLeg(raw: unknown): FlightLeg | null {
     airline: typeof obj.airline === "string" ? obj.airline : "Commercial Airline",
     aircraft: typeof obj.aircraft === "string" ? obj.aircraft : "Commercial Aircraft",
     registration: typeof obj.registration === "string" ? obj.registration : "N/A",
+    manualRegistration: normalizeRegistration(
+      typeof obj.manualRegistration === "string" ? obj.manualRegistration : undefined
+    ),
     icao24:
       typeof obj.icao24 === "string" && /^[0-9a-f]{6}$/i.test(obj.icao24.trim())
         ? obj.icao24.trim().toUpperCase()

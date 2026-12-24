@@ -52,6 +52,8 @@ export interface FlightLeg {
   airline: string;
   aircraft: string;
   registration: string;
+  /** Optional user-entered tail registration override saved locally. */
+  manualRegistration?: string;
   icao24?: string;
   originIata: string;
   destinationIata: string;
@@ -169,15 +171,37 @@ export type InboundState =
   | "elsewhere"
   | "unavailable";
 
+export type InboundUnavailableReason =
+  | "unassigned"
+  | "no_signal"
+  | "unknown_origin";
+
+export interface InboundAirportRef {
+  iata: string;
+  city: string;
+  name?: string;
+}
+
 export interface InboundAircraftStatus {
   state: InboundState;
+  reason?: InboundUnavailableReason;
   headline: string;
   detail: string;
+  originIata?: string;
+  currentAirport?: InboundAirportRef;
   registration?: string;
   currentCallsign?: string;
   previousRoute?: string;
+  routeOriginIata?: string;
+  routeDestIata?: string;
   distanceMiles?: number;
+  altitudeFt?: number;
+  groundSpeedKts?: number;
+  headingDeg?: number;
+  estimatedMinutesOut?: number;
+  routeProgressPct?: number;
   onGround?: boolean;
+  positionUpdatedAtUtc?: string;
   source?: "adsb.lol" | "airlabs";
   checkedAtUtc: string;
 }
