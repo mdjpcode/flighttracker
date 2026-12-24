@@ -29,6 +29,7 @@ export interface AviationStackFlightItem {
     timezone?: string | null;
     terminal?: string | null;
     gate?: string | null;
+    baggage?: string | null;
     delay?: number | null;
     scheduled?: string | null;
     estimated?: string | null;
@@ -59,6 +60,37 @@ export interface AviationStackFlightItem {
     speed_vertical?: number | null;
     is_ground?: boolean | null;
   } | null;
+}
+
+const UNKNOWN_BAGGAGE_VALUES = new Set([
+  "",
+  "TBD",
+  "N/A",
+  "NA",
+  "-",
+  "--",
+  "?",
+  "UNKNOWN",
+  "NULL",
+  "NONE",
+]);
+
+/**
+ * Normalize a provider-supplied baggage reclaim belt/carousel identifier
+ * (e.g. "Belt 4", " Carousel A10 ", "12") and drop empty/placeholder strings.
+ */
+export function normalizeBaggageBelt(raw?: string | null): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const cleaned = raw
+    .trim()
+    .toUpperCase()
+    .replace(/^(?:BAGGAGE\s+|RECLAIM\s+|CAROUSEL\s+|BELT\s+|#)+/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (UNKNOWN_BAGGAGE_VALUES.has(cleaned)) return undefined;
+  if (!/^[A-Z0-9][A-Z0-9 -]{0,11}$/.test(cleaned)) return undefined;
+  return cleaned;
 }
 
 /** Normalize and validate an IATA flight number (e.g., "ba 117" -> "BA117"). */
@@ -403,6 +435,7 @@ export function mapAviationStackToLeg(
       ? `Terminal ${item.arrival.terminal.trim()}`
       : "Terminal TBD",
     arrivalGate: item.arrival?.gate?.trim() || "TBD",
+    arrivalBaggage: normalizeBaggageBelt(item.arrival?.baggage),
     status,
     delayMinutes,
     cruiseAltitudeFt: livePosition?.altitudeFt || 37000,

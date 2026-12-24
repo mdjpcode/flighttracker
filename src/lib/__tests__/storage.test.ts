@@ -97,4 +97,27 @@ describe("storage sanitization", () => {
     expect(journey.legs[1].manualRegistration).toBeUndefined();
     expect(journey.legs[2].manualRegistration).toBeUndefined();
   });
+
+  it("normalizes arrivalBaggage and drops empty placeholders", () => {
+    const base = {
+      flightNumber: "BT342",
+      originIata: "AMS",
+      destinationIata: "PLQ",
+      scheduledDepartureUtc: "2026-12-24T09:20:00.000Z",
+      scheduledArrivalUtc: "2026-12-24T11:45:00.000Z",
+    };
+    const [journey] = sanitizeSavedJourneys([
+      {
+        id: "j-bag",
+        legs: [
+          { ...base, id: "b-valid", arrivalBaggage: "belt 4" },
+          { ...base, id: "b-tbd", arrivalBaggage: "TBD" },
+          { ...base, id: "b-bad", arrivalBaggage: "invalid$$$" },
+        ],
+      },
+    ]);
+    expect(journey.legs[0].arrivalBaggage).toBe("4");
+    expect(journey.legs[1].arrivalBaggage).toBeUndefined();
+    expect(journey.legs[2].arrivalBaggage).toBeUndefined();
+  });
 });

@@ -19,6 +19,7 @@ describe("airLabs adapter", () => {
         airline_iata: "BA",
         dep_iata: "LHR",
         arr_iata: "JFK",
+        arr_baggage: "Carousel A10",
         dep_time: "2026-07-15 10:00", // BST (UTC+1) -> 09:00Z
         arr_time: "2026-07-15 13:00", // EDT (UTC-4) -> 17:00Z
         status: "en-route",
@@ -67,6 +68,7 @@ describe("airLabs adapter", () => {
     expect(leg).not.toBeNull();
     expect(leg?.scheduledDepartureUtc).toBe("2026-07-15T09:00:00.000Z");
     expect(leg?.scheduledArrivalUtc).toBe("2026-07-15T17:00:00.000Z");
+    expect(leg?.arrivalBaggage).toBe("A10");
     expect(leg?.dataSource).toBe("airlabs");
     expect(leg?.livePosition?.source).toBe("airlabs");
     expect(leg?.livePosition?.altitudeFt).toBe(35000);

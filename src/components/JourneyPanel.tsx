@@ -9,11 +9,14 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   ExternalLink,
   Footprints,
   Globe,
   Link2,
   Loader2,
+  Luggage,
+  MessageCircle,
   Plane,
   Plus,
   RefreshCw,
@@ -24,6 +27,7 @@ import {
 import { resolveAirport } from "@/lib/airports";
 import { formatMinutesCompact } from "@/lib/connectionRisk";
 import { CPH_MAP_URL, isKnownGate } from "@/lib/cphTransfer";
+import { getJourneyRefreshStatus } from "@/lib/refreshStatus";
 import type {
   AircraftEnrichment,
   AirportWeather,
@@ -35,6 +39,7 @@ import type {
   Journey,
   LivePositionSource,
 } from "@/lib/types";
+import { buildWhatsAppSummaryText, buildWhatsAppUrl } from "@/lib/whatsappSummary";
 import AircraftDetailsCard from "./AircraftDetailsCard";
 import InboundAircraftCard from "./InboundAircraftCard";
 import JourneySetupForm from "./JourneySetupForm";
@@ -50,6 +55,8 @@ interface JourneyPanelProps {
   shareCopied?: boolean;
   onRefreshJourney: () => void;
   isRefreshing: boolean;
+  nowMs: number;
+  isOffline?: boolean;
   legs: ComputedLeg[];
   worstRisk: ConnectionAssessment | null;
   activeLegId: string;
@@ -136,11 +143,11 @@ export function formatAirportTime(
   }
 }
 
-function formatUpdatedAgo(iso?: string): string | null {
+function formatUpdatedAgo(iso: string | undefined, nowMs: number): string | null {
   if (!iso) return null;
   const ms = new Date(iso).getTime();
   if (Number.isNaN(ms)) return null;
-  const diffSec = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  const diffSec = Math.max(0, Math.round((nowMs - ms) / 1000));
   if (diffSec < 60) return "just now";
   const mins = Math.round(diffSec / 60);
   if (mins < 60) return `${mins}m ago`;
@@ -302,6 +309,8 @@ export default function JourneyPanel({
   shareCopied = false,
   onRefreshJourney,
   isRefreshing,
+  nowMs,
+  isOffline = false,
   legs,
   worstRisk,
   activeLegId,
@@ -367,6 +376,13 @@ export default function JourneyPanel({
     );
   }
 
+  const refreshStatus = getJourneyRefreshStatus(legs, nowMs);
+  const whatsappSummary = buildWhatsAppSummaryText(legs, worstRisk, { nowMs });
+  const whatsappUrl = whatsappSummary ? buildWhatsAppUrl(whatsappSummary) : null;
+  const lastUpdatedTitle = refreshStatus.lastUpdatedUtc
+    ? `Oldest leg synced at ${new Date(refreshStatus.lastUpdatedUtc).toISOString()}`
+    : undefined;
+
   return (
     <div className="flex flex-col gap-4">
       {/* Journey Header & M3 Pill Actions */}
@@ -380,7 +396,21 @@ export default function JourneyPanel({
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex flex-wrap shrink-0 items-center gap-1.5">
+          {whatsappUrl && (
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={whatsappSummary}
+              aria-label="Open WhatsApp status summary"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[#113d27] px-3.5 text-xs font-medium text-[#8ef5b8] ring-1 ring-[#25d366]/35 transition hover:brightness-110"
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              <span>WhatsApp</span>
+            </a>
+          )}
+
           <button
             type="button"
             onClick={onShareJourney}
@@ -406,20 +436,6 @@ export default function JourneyPanel({
 
           <button
             type="button"
-            onClick={onRefreshJourney}
-            disabled={isRefreshing}
-            title="Refresh live flight status"
-            aria-label="Refresh flights"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-md-surface-container-high text-md-on-surface transition hover:bg-md-surface-container-highest disabled:opacity-50"
-          >
-            {isRefreshing ? (
-              <Loader2 className="h-4 w-4 animate-spin text-md-primary" />
-            ) : (
-              <RefreshCw className="h-4 w-4" />
-            )}
-          </button>
-          <button
-            type="button"
             onClick={() => onDeleteJourney(currentJourney.id)}
             title="Remove this trip"
             aria-label="Remove this trip"
@@ -437,6 +453,65 @@ export default function JourneyPanel({
             <span>New</span>
           </button>
         </div>
+      </div>
+
+      {/* Last Update Status & Prominent Refresh Bar (turns red after 20 min) */}
+      <div
+        role="status"
+        aria-live="polite"
+        className={`flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 transition ${
+          refreshStatus.isStale
+            ? "bg-md-error-container text-md-on-error-container ring-1 ring-md-error/60"
+            : "bg-md-surface-container text-md-on-surface-variant"
+        }`}
+      >
+        <div
+          className="flex min-w-0 items-center gap-2 text-xs font-medium tabular-nums"
+          title={lastUpdatedTitle}
+        >
+          {refreshStatus.isStale ? (
+            <AlertTriangle className="h-4 w-4 shrink-0 text-md-error" />
+          ) : (
+            <Clock className="h-4 w-4 shrink-0 opacity-75" />
+          )}
+          <div className="min-w-0 leading-snug">
+            <span className={refreshStatus.isStale ? "font-semibold" : ""}>
+              {refreshStatus.label}
+            </span>
+            {refreshStatus.isStale && (
+              <span className="block text-[11px] opacity-90 sm:ml-1.5 sm:inline">
+                <span className="hidden sm:inline">· </span>Refresh recommended
+              </span>
+            )}
+            {isOffline && !refreshStatus.isStale && (
+              <span className="ml-1.5 text-[11px] text-md-amber">· Offline</span>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          id="btn-refresh-flights"
+          onClick={onRefreshJourney}
+          disabled={isRefreshing}
+          aria-label={
+            refreshStatus.isStale
+              ? "Refresh flights — last update is over 20 minutes old"
+              : "Refresh flights"
+          }
+          className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition disabled:opacity-60 ${
+            refreshStatus.isStale
+              ? "bg-[#d93025] text-white shadow-sm hover:bg-[#c5221f]"
+              : "bg-md-primary text-md-on-primary hover:brightness-105"
+          }`}
+        >
+          {isRefreshing ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <RefreshCw className="h-4 w-4" />
+          )}
+          <span>{isRefreshing ? "Refreshing…" : "Refresh"}</span>
+        </button>
       </div>
 
       {/* Saved Trip Switcher */}
@@ -536,8 +611,8 @@ export default function JourneyPanel({
                                 cphTransfer.passportControl.maxMinutes
                               ) ?? "open"}
                               {cphTransfer.passportControl.stale ? " (cached)" : ""}
-                              {formatUpdatedAgo(cphTransfer.passportControl.updatedAtUtc)
-                                ? ` · ${formatUpdatedAgo(cphTransfer.passportControl.updatedAtUtc)}`
+                              {formatUpdatedAgo(cphTransfer.passportControl.updatedAtUtc, nowMs)
+                                ? ` · ${formatUpdatedAgo(cphTransfer.passportControl.updatedAtUtc, nowMs)}`
                                 : ""}
                             </span>
                           ) : cphTransfer.passportControl.status === "estimated" ? (
@@ -577,8 +652,8 @@ export default function JourneyPanel({
                               cphTransfer.security.maxMinutes
                             ) ?? "open"}
                             {cphTransfer.security.stale ? " (cached)" : ""}
-                            {formatUpdatedAgo(cphTransfer.security.updatedAtUtc)
-                              ? ` · ${formatUpdatedAgo(cphTransfer.security.updatedAtUtc)}`
+                            {formatUpdatedAgo(cphTransfer.security.updatedAtUtc, nowMs)
+                              ? ` · ${formatUpdatedAgo(cphTransfer.security.updatedAtUtc, nowMs)}`
                               : ""}
                           </span>
                         </span>
@@ -669,7 +744,10 @@ export default function JourneyPanel({
             leg.estimatedArrivalUtc,
             leg.destinationTimezone ?? destAirport?.timezone
           );
-          const updatedAgo = formatUpdatedAgo(leg.lastUpdatedUtc);
+          const updatedAgo = formatUpdatedAgo(leg.lastUpdatedUtc, nowMs);
+          const isFinalLeg = idx === legs.length - 1;
+          const showBaggageBelt =
+            Boolean(leg.arrivalBaggage) || isFinalLeg || leg.status === "landed";
           const isAircraftOpen = expandedAircraftLegIds.has(leg.id);
           const enrichment = enrichmentByLegId[leg.id] ?? null;
           const enrichmentLoading = enrichmentLoadingLegId === leg.id;
@@ -771,6 +849,21 @@ export default function JourneyPanel({
                   <div className="text-xs text-md-on-surface-variant">
                     {arr.date} · {leg.arrivalTerminal} · Gate {leg.arrivalGate}
                   </div>
+                  {showBaggageBelt && (
+                    <div className="mt-1.5 flex justify-end">
+                      {leg.arrivalBaggage ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-md-primary-container px-2.5 py-0.5 text-[11px] font-semibold text-md-on-primary-container tabular-nums">
+                          <Luggage className="h-3 w-3 shrink-0" />
+                          <span>Belt {leg.arrivalBaggage}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-md-surface-container-highest px-2.5 py-0.5 text-[11px] font-medium text-md-on-surface-variant">
+                          <Luggage className="h-3 w-3 shrink-0 opacity-75" />
+                          <span>Belt TBD</span>
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 

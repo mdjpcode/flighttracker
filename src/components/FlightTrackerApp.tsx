@@ -16,6 +16,7 @@ import {
   Plane,
   Play,
   RefreshCw,
+  WifiOff,
   X,
 } from "lucide-react";
 import { resolveAirport } from "@/lib/airports";
@@ -27,6 +28,7 @@ import {
 } from "@/lib/connectionRisk";
 import { isKnownGate } from "@/lib/cphTransfer";
 import { computeLegTelemetry } from "@/lib/flightMath";
+import { getJourneyRefreshStatus } from "@/lib/refreshStatus";
 import { buildShareQuery, copyShareLink, parseShareParams } from "@/lib/shareLink";
 import { sanitizeSavedJourneys } from "@/lib/storage";
 import type {
@@ -46,6 +48,7 @@ import type { CameraMode } from "./CesiumGlobe";
 import CustomJourneyModal from "./CustomJourneyModal";
 import ErrorBoundary from "./ErrorBoundary";
 import JourneyPanel from "./JourneyPanel";
+import PwaManager from "./PwaManager";
 
 const CesiumGlobe = dynamic(() => import("./CesiumGlobe"), {
   ssr: false,
@@ -79,6 +82,7 @@ export default function FlightTrackerApp() {
   const [selectedJourneyId, setSelectedJourneyId] = useState<string | null>(null);
   const [activeLegId, setActiveLegId] = useState<string>("");
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
   const hasHydratedRef = useRef(false);
 
   // View & optional Globe controls
@@ -356,6 +360,13 @@ export default function FlightTrackerApp() {
   const worstRisk = useMemo(
     () => getWorstConnectionRisk(connections),
     [connections]
+  );
+
+  const effectiveNowMs = clockNow ? clockNow.getTime() : nowMs;
+
+  const refreshStatus = useMemo(
+    () => getJourneyRefreshStatus(computedLegs, effectiveNowMs),
+    [computedLegs, effectiveNowMs]
   );
 
   const headerClocks = useMemo(
@@ -978,6 +989,7 @@ export default function FlightTrackerApp() {
       title="Flight Tracker encountered an error"
       fallbackMessage="An unexpected error occurred. Tap Retry to restore the tracker."
     >
+      <PwaManager onOnlineChange={setIsOffline} />
       <div
         className={
           isGlobeView
@@ -1081,6 +1093,16 @@ export default function FlightTrackerApp() {
         {/* Primary View: Journey */}
         {!isGlobeView && (
           <main className="mx-auto max-w-3xl px-4 py-5 pb-12">
+            {isOffline && (
+              <div
+                role="status"
+                className="mb-3 flex items-center gap-2 rounded-2xl bg-md-amber-container px-4 py-2.5 text-xs font-medium text-md-on-amber-container"
+              >
+                <WifiOff className="h-4 w-4 shrink-0" />
+                <span>Offline — showing last saved trip and cached updates on this device.</span>
+              </div>
+            )}
+
             {activeBanner && (
               <div
                 role={activeBanner.tone === "error" ? "alert" : "status"}
@@ -1119,6 +1141,8 @@ export default function FlightTrackerApp() {
               shareCopied={shareCopied}
               onRefreshJourney={handleRefreshJourney}
               isRefreshing={isRefreshing}
+              nowMs={effectiveNowMs}
+              isOffline={isOffline}
               legs={computedLegs}
               worstRisk={worstRisk}
               activeLegId={activeLeg?.id ?? ""}
@@ -1290,18 +1314,37 @@ export default function FlightTrackerApp() {
                         · {Math.round(activeTelemetry.remainingNm * NM_TO_MILES)} mi left
                       </p>
                     )}
+                    <p
+                      className={`mt-0.5 text-[11px] font-medium tabular-nums ${
+                        refreshStatus.isStale
+                          ? "text-md-error"
+                          : "text-md-on-surface-variant"
+                      }`}
+                    >
+                      {refreshStatus.label}
+                      {isOffline ? " · Offline" : ""}
+                    </p>
                   </div>
 
                   <button
                     type="button"
                     onClick={handleRefreshJourney}
                     disabled={isRefreshing}
-                    aria-label="Refresh flights"
-                    className="flex h-10 w-10 items-center justify-center rounded-full bg-md-surface-container-high text-md-on-surface transition hover:bg-md-surface-container-highest disabled:opacity-50"
+                    aria-label={
+                      refreshStatus.isStale
+                        ? "Refresh flights — last update is over 20 minutes old"
+                        : "Refresh flights"
+                    }
+                    className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition disabled:opacity-60 ${
+                      refreshStatus.isStale
+                        ? "bg-[#d93025] text-white shadow-sm hover:bg-[#c5221f]"
+                        : "bg-md-primary text-md-on-primary hover:brightness-105"
+                    }`}
                   >
                     <RefreshCw
-                      className={`h-4 w-4 ${isRefreshing ? "animate-spin text-md-primary" : ""}`}
+                      className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`}
                     />
+                    <span>{isRefreshing ? "Refreshing…" : "Refresh"}</span>
                   </button>
                 </div>
 

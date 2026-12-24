@@ -70,6 +70,8 @@ export interface FlightLeg {
   departureGate: string;
   arrivalTerminal: string;
   arrivalGate: string;
+  /** Baggage reclaim carousel/belt at arrival airport when published by provider. */
+  arrivalBaggage?: string;
   status: FlightStatus;
   delayMinutes: number;
   cruiseAltitudeFt: number;

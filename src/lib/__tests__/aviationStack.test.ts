@@ -3,6 +3,7 @@ import {
   classifyAviationStackError,
   mapAviationStackStatus,
   mapAviationStackToLeg,
+  normalizeBaggageBelt,
   normalizeFlightIata,
   parseAviationStackTimeToUtc,
   parseFlightQuery,
@@ -173,6 +174,28 @@ describe("aviationStack helpers", () => {
     expect(leg).not.toBeNull();
     expect(leg?.livePosition).toBeUndefined();
     expect(leg?.scheduledDepartureUtc).toBe("2026-12-23T09:00:00.000Z");
+  });
+
+  it("normalizes baggage belts and maps arrival.baggage from AviationStack", () => {
+    expect(normalizeBaggageBelt("4")).toBe("4");
+    expect(normalizeBaggageBelt(" Belt 12 ")).toBe("12");
+    expect(normalizeBaggageBelt("Carousel A10")).toBe("A10");
+    expect(normalizeBaggageBelt("TBD")).toBeUndefined();
+    expect(normalizeBaggageBelt(" - ")).toBeUndefined();
+    expect(normalizeBaggageBelt(null)).toBeUndefined();
+    expect(normalizeBaggageBelt("bad$$$value")).toBeUndefined();
+
+    const leg = mapAviationStackToLeg({
+      flight_status: "landed",
+      departure: { iata: "AMS", scheduled: "2026-12-24T09:20:00+00:00", timezone: "Europe/Amsterdam" },
+      arrival: {
+        iata: "PLQ",
+        scheduled: "2026-12-24T12:45:00+00:00",
+        timezone: "Europe/Vilnius",
+        baggage: "Belt 2",
+      },
+    });
+    expect(leg?.arrivalBaggage).toBe("2");
   });
 
   it("returns null when required airport codes or schedule times are missing", () => {

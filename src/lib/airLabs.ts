@@ -1,4 +1,8 @@
-import { parseAviationStackTimeToUtc, type MapFlightOptions } from "./aviationStack";
+import {
+  normalizeBaggageBelt,
+  parseAviationStackTimeToUtc,
+  type MapFlightOptions,
+} from "./aviationStack";
 import type { FlightLeg, FlightStatus, LivePosition } from "./types";
 
 /**
@@ -37,6 +41,7 @@ export interface AirLabsFlightItem {
   arr_iata?: string | null;
   arr_terminal?: string | null;
   arr_gate?: string | null;
+  arr_baggage?: string | null;
   arr_time?: string | null;
   arr_time_ts?: number | null;
   arr_time_utc?: string | null;
@@ -314,6 +319,7 @@ export function mapAirLabsToLeg(
       ? `Terminal ${item.arr_terminal.trim()}`
       : "Terminal TBD",
     arrivalGate: item.arr_gate?.trim() || "TBD",
+    arrivalBaggage: normalizeBaggageBelt(item.arr_baggage),
     status,
     delayMinutes,
     cruiseAltitudeFt: livePosition?.altitudeFt || 37000,

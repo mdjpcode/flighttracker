@@ -1,3 +1,4 @@
+import { normalizeBaggageBelt } from "./aviationStack";
 import { normalizeRegistration } from "./inboundHelpers";
 import type { Airport, FlightLeg, FlightStatus, Journey, LivePosition } from "./types";
 
@@ -181,6 +182,9 @@ function sanitizeLeg(raw: unknown): FlightLeg | null {
     arrivalTerminal:
       typeof obj.arrivalTerminal === "string" ? obj.arrivalTerminal : "Terminal TBD",
     arrivalGate: typeof obj.arrivalGate === "string" ? obj.arrivalGate : "TBD",
+    arrivalBaggage: normalizeBaggageBelt(
+      typeof obj.arrivalBaggage === "string" ? obj.arrivalBaggage : undefined
+    ),
     status,
     delayMinutes:
       typeof obj.delayMinutes === "number" && Number.isFinite(obj.delayMinutes)

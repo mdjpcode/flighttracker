@@ -17,8 +17,20 @@ const robotoMono = Roboto_Mono({
 export const metadata: Metadata = {
   title: "MAN ↔ PLQ Flight Tracker",
   description:
-    "Track Manchester to Palanga journeys via Amsterdam or Copenhagen with a simple transfer buffer, inbound aircraft check, airport weather, and an optional 3D globe.",
+    "Track Manchester to Palanga journeys via Amsterdam or Copenhagen with a simple transfer buffer, inbound aircraft check, baggage belt, airport weather, and an optional 3D globe.",
   manifest: "/manifest.json",
+  icons: {
+    icon: [
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: "/apple-touch-icon.png",
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "MAN↔PLQ",
+  },
 };
 
 export const viewport: Viewport = {
