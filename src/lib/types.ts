@@ -215,7 +215,7 @@ export interface CphPassportQueue {
 }
 
 export interface CphPassportControlInfo {
-  status: "live" | "unconfigured" | "unavailable" | "not_required";
+  status: "live" | "estimated" | "unconfigured" | "unavailable" | "not_required";
   locationName?: string;
   queues: CphPassportQueue[];
   minMinutes: number | null;
@@ -235,6 +235,7 @@ export interface CphTransferInfo {
   walkNote: string;
   requiresPassportControl: boolean;
   passportControl: CphPassportControlInfo;
+  security?: CphPassportControlInfo;
   mapUrl: string;
   checkedAtUtc: string;
   cphApiConfigured: boolean;

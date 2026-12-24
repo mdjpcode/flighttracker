@@ -180,26 +180,108 @@ describe("/api/cph-transfer route", () => {
     expect(staleBody.passportControl.error).toMatch(/502/);
   });
 
-  it("handles missing passport control location explicitly and lists available locations", async () => {
+  it("falls back to live Security wait times and typical passport estimate when GET / only lists security", async () => {
     process.env.CPH_API_KEY = "secret_cph_key";
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify([{ LocationIdentifier: "security", LocationName: "Security" }]),
-        { status: 200, headers: { "Content-Type": "application/json" } }
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([{ LocationIdentifier: "security", LocationName: "Security" }]),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
       )
-    );
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            LocationIdentifier: "security",
+            LocationName: "Security",
+            UpdatedDateTime: "2026-12-24T10:00:00.000Z",
+            QueueCollection: [
+              {
+                QueueName: "Waiting Time T2 Queue",
+                QueueWaitTimeInterval: { FromMinutes: 4, ToMinutes: 6 },
+              },
+              {
+                QueueName: "Waiting Time T3 Queue",
+                QueueWaitTimeInterval: { FromMinutes: 2, ToMinutes: 4 },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
 
     const res = await GET(
       new NextRequest(
-        "http://localhost/api/cph-transfer?fromGate=C26&toGate=A18&schengenCrossing=entering"
+        "http://localhost/api/cph-transfer?fromGate=E136&toGate=A6&schengenCrossing=entering"
       )
     );
     const body = (await res.json()) as {
-      passportControl: { status: string; error: string };
+      passportControl: {
+        status: string;
+        minMinutes: number;
+        maxMinutes: number;
+        error: string;
+      };
+      security?: {
+        status: string;
+        minMinutes: number;
+        maxMinutes: number;
+        queues: Array<{ name: string }>;
+      };
     };
-    expect(body.passportControl.status).toBe("unavailable");
-    expect(body.passportControl.error).toMatch(/did not list a passport control/i);
+    expect(body.passportControl.status).toBe("estimated");
+    expect(body.passportControl.minMinutes).toBe(2);
+    expect(body.passportControl.maxMinutes).toBe(8);
     expect(body.passportControl.error).toContain("security (Security)");
+    expect(body.security?.status).toBe("live");
+    expect(body.security?.minMinutes).toBe(2);
+    expect(body.security?.maxMinutes).toBe(6);
+    expect(body.security?.queues).toHaveLength(2);
+  });
+
+  it("extracts nested passport control queues when present inside security response", async () => {
+    process.env.CPH_API_KEY = "secret_cph_key";
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([{ LocationIdentifier: "security", LocationName: "Security" }]),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            LocationIdentifier: "security",
+            LocationName: "Security",
+            UpdatedDateTime: "2026-12-24T10:00:00.000Z",
+            QueueCollection: [
+              {
+                QueueName: "Waiting Time T2 Queue",
+                QueueWaitTimeInterval: { FromMinutes: 2, ToMinutes: 4 },
+              },
+              {
+                QueueName: "Passport Control Arrivals",
+                QueueWaitTimeInterval: { FromMinutes: 5, ToMinutes: 9 },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+
+    const res = await GET(
+      new NextRequest(
+        "http://localhost/api/cph-transfer?fromGate=E136&toGate=A6&schengenCrossing=entering"
+      )
+    );
+    const body = (await res.json()) as {
+      passportControl: { status: string; minMinutes: number; maxMinutes: number };
+      security?: { status: string };
+    };
+    expect(body.passportControl.status).toBe("live");
+    expect(body.passportControl.minMinutes).toBe(5);
+    expect(body.passportControl.maxMinutes).toBe(9);
+    expect(body.security?.status).toBe("live");
   });
 
   it("supports wrapped camelCase location payloads with hyphenated IDs and does not cache empty lists", async () => {

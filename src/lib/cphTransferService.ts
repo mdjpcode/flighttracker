@@ -239,23 +239,20 @@ async function fetchLocations(
   return parsed;
 }
 
-async function fetchPassportControlWait(
-  schengenCrossing: SchengenCrossing,
-  forceRefresh: boolean
-): Promise<CphPassportControlInfo> {
-  const apiKey = process.env.CPH_API_KEY?.trim();
-  if (!apiKey) {
-    return {
-      status: "unconfigured",
-      queues: [],
-      minMinutes: null,
-      maxMinutes: null,
-      error: "Set CPH_API_KEY on the server to fetch live CPH passport control queues.",
-    };
-  }
+const PASSPORT_PATTERN = /passport|border|immigration|paskont|\bpas\b|\bpass\b|schengen/i;
+const SECURITY_PATTERN = /^security$|sikkerhed/i;
 
-  const nowMs = Date.now();
-  const cacheKey = schengenCrossing;
+// Typical non-peak range shown on CPH's interactive map (2–7 / 3–8 min) when CPH's API only lists security.
+const TYPICAL_PASSPORT_MIN_MINUTES = 2;
+const TYPICAL_PASSPORT_MAX_MINUTES = 8;
+
+async function fetchLocationWaitTime(
+  apiKey: string,
+  location: CphWaitTimeLocation,
+  cacheKey: string,
+  forceRefresh: boolean,
+  nowMs: number
+): Promise<CphPassportControlInfo> {
   const cached = waitTimeCache.get(cacheKey);
   if (cached) {
     const ageMs = nowMs - cached.fetchedAtMs;
@@ -268,24 +265,6 @@ async function fetchPassportControlWait(
   }
 
   try {
-    const { items: locations, shapeNote } = await fetchLocations(apiKey, nowMs);
-    const location = selectPassportLocation(locations, schengenCrossing);
-    if (!location) {
-      const detail =
-        locations.length > 0
-          ? ` Available: ${formatAvailableLocations(locations)}.`
-          : shapeNote
-            ? ` ${shapeNote}`
-            : "";
-      return {
-        status: "unavailable",
-        queues: [],
-        minMinutes: null,
-        maxMinutes: null,
-        error: `CPH Wait Time API did not list a passport control location.${detail}`,
-      };
-    }
-
     const res = await fetchWithTimeout(
       `${CPH_WAIT_TIME_BASE}/${encodeURIComponent(location.id)}`,
       {
@@ -316,7 +295,7 @@ async function fetchPassportControlWait(
       locationName:
         extractString(payload, "LocationName", "locationName") ||
         location.name ||
-        "Passport control",
+        location.id,
       queues,
       minMinutes,
       maxMinutes,
@@ -331,7 +310,7 @@ async function fetchPassportControlWait(
     return info;
   } catch (err) {
     const message = sanitizeErrorMessage(
-      err instanceof Error ? err.message : "Unable to load CPH passport control wait times."
+      err instanceof Error ? err.message : "Unable to load CPH wait times."
     );
     if (cached) {
       return {
@@ -351,6 +330,139 @@ async function fetchPassportControlWait(
   }
 }
 
+function summarizeQueueRange(queues: CphPassportQueue[]): {
+  minMinutes: number | null;
+  maxMinutes: number | null;
+} {
+  let minMinutes: number | null = null;
+  let maxMinutes: number | null = null;
+  for (const q of queues) {
+    const low = q.fromMinutes ?? q.waitMinutes;
+    const high = q.toMinutes ?? q.waitMinutes ?? q.fromMinutes;
+    if (low !== null) minMinutes = minMinutes === null ? low : Math.min(minMinutes, low);
+    if (high !== null) maxMinutes = maxMinutes === null ? high : Math.max(maxMinutes, high);
+  }
+  return { minMinutes, maxMinutes };
+}
+
+async function fetchPassportAndSecurityWait(
+  schengenCrossing: SchengenCrossing,
+  forceRefresh: boolean
+): Promise<{
+  passportControl: CphPassportControlInfo;
+  security?: CphPassportControlInfo;
+}> {
+  const apiKey = process.env.CPH_API_KEY?.trim();
+  if (!apiKey) {
+    return {
+      passportControl: {
+        status: "unconfigured",
+        queues: [],
+        minMinutes: null,
+        maxMinutes: null,
+        error: "Set CPH_API_KEY on the server to fetch live CPH queue wait times.",
+      },
+    };
+  }
+
+  const nowMs = Date.now();
+  try {
+    const { items: locations, shapeNote } = await fetchLocations(apiKey, nowMs);
+    const passportLocation = selectPassportLocation(locations, schengenCrossing);
+    const securityLocation = locations.find(
+      (loc) =>
+        LOCATION_ID_PATTERN.test(loc.id) &&
+        (SECURITY_PATTERN.test(loc.id) || SECURITY_PATTERN.test(loc.name))
+    );
+
+    if (passportLocation) {
+      const passportControl = await fetchLocationWaitTime(
+        apiKey,
+        passportLocation,
+        `passport:${schengenCrossing}:${passportLocation.id}`,
+        forceRefresh,
+        nowMs
+      );
+      return { passportControl };
+    }
+
+    if (securityLocation) {
+      const security = await fetchLocationWaitTime(
+        apiKey,
+        securityLocation,
+        `security:${securityLocation.id}`,
+        forceRefresh,
+        nowMs
+      );
+
+      if (security.status === "live") {
+        const nestedPassportQueues = security.queues.filter((q) =>
+          PASSPORT_PATTERN.test(q.name)
+        );
+        if (nestedPassportQueues.length > 0) {
+          const { minMinutes, maxMinutes } = summarizeQueueRange(nestedPassportQueues);
+          return {
+            passportControl: {
+              status: "live",
+              locationName: "Passport control",
+              queues: nestedPassportQueues,
+              minMinutes,
+              maxMinutes,
+              updatedAtUtc: security.updatedAtUtc,
+              cached: security.cached,
+              stale: security.stale,
+            },
+            security,
+          };
+        }
+      }
+
+      const detail =
+        locations.length > 0 ? ` Available: ${formatAvailableLocations(locations)}.` : "";
+      return {
+        passportControl: {
+          status: "estimated",
+          locationName: "Passport control (typical)",
+          queues: [],
+          minMinutes: TYPICAL_PASSPORT_MIN_MINUTES,
+          maxMinutes: TYPICAL_PASSPORT_MAX_MINUTES,
+          error: `CPH API only exposes Security queues, not live passport control.${detail} Showing typical CPH map range.`,
+        },
+        security,
+      };
+    }
+
+    const detail =
+      locations.length > 0
+        ? ` Available: ${formatAvailableLocations(locations)}.`
+        : shapeNote
+          ? ` ${shapeNote}`
+          : "";
+    return {
+      passportControl: {
+        status: "unavailable",
+        queues: [],
+        minMinutes: null,
+        maxMinutes: null,
+        error: `CPH Wait Time API did not list a passport control location.${detail}`,
+      },
+    };
+  } catch (err) {
+    const message = sanitizeErrorMessage(
+      err instanceof Error ? err.message : "Unable to load CPH wait times."
+    );
+    return {
+      passportControl: {
+        status: "unavailable",
+        queues: [],
+        minMinutes: null,
+        maxMinutes: null,
+        error: message,
+      },
+    };
+  }
+}
+
 export async function getCphTransferInfo(params: {
   fromGate: string;
   toGate: string;
@@ -362,13 +474,19 @@ export async function getCphTransferInfo(params: {
   const walk = estimateCphWalkTime(fromGate, toGate, params.schengenCrossing);
   const cphApiConfigured = Boolean(process.env.CPH_API_KEY?.trim());
 
-  const passportControl: CphPassportControlInfo = walk.requiresPassportControl
-    ? await fetchPassportControlWait(params.schengenCrossing, Boolean(params.forceRefresh))
+  const { passportControl, security } = walk.requiresPassportControl
+    ? await fetchPassportAndSecurityWait(
+        params.schengenCrossing,
+        Boolean(params.forceRefresh)
+      )
     : {
-        status: "not_required",
-        queues: [],
-        minMinutes: null,
-        maxMinutes: null,
+        passportControl: {
+          status: "not_required" as const,
+          queues: [],
+          minMinutes: null,
+          maxMinutes: null,
+        },
+        security: undefined,
       };
 
   return {
@@ -380,6 +498,7 @@ export async function getCphTransferInfo(params: {
     walkNote: walk.note,
     requiresPassportControl: walk.requiresPassportControl,
     passportControl,
+    ...(security ? { security } : {}),
     mapUrl: CPH_MAP_URL,
     checkedAtUtc: new Date().toISOString(),
     cphApiConfigured,

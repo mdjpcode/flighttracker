@@ -596,6 +596,14 @@ export default function JourneyPanel({
                                 ? ` · ${formatUpdatedAgo(cphTransfer.passportControl.updatedAtUtc)}`
                                 : ""}
                             </span>
+                          ) : cphTransfer.passportControl.status === "estimated" ? (
+                            <span>
+                              Passport est.{" "}
+                              {formatWaitRange(
+                                cphTransfer.passportControl.minMinutes,
+                                cphTransfer.passportControl.maxMinutes
+                              ) ?? "2–8 min"}
+                            </span>
                           ) : cphTransfer.passportControl.status === "unconfigured" ? (
                             <span className="opacity-80">
                               Passport wait: set CPH_API_KEY
@@ -605,6 +613,30 @@ export default function JourneyPanel({
                               Passport wait unavailable
                             </span>
                           )}
+                        </span>
+                      )}
+
+                      {cphTransfer?.security?.status === "live" && (
+                        <span
+                          className="inline-flex items-center gap-1.5 font-medium"
+                          title={
+                            cphTransfer.security.error ??
+                            cphTransfer.security.locationName ??
+                            "Live CPH Security wait time"
+                          }
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                          <span>
+                            Security{" "}
+                            {formatWaitRange(
+                              cphTransfer.security.minMinutes,
+                              cphTransfer.security.maxMinutes
+                            ) ?? "open"}
+                            {cphTransfer.security.stale ? " (cached)" : ""}
+                            {formatUpdatedAgo(cphTransfer.security.updatedAtUtc)
+                              ? ` · ${formatUpdatedAgo(cphTransfer.security.updatedAtUtc)}`
+                              : ""}
+                          </span>
                         </span>
                       )}
                     </div>
@@ -640,6 +672,20 @@ export default function JourneyPanel({
                     cphTransfer.passportControl.queues.length > 1 && (
                       <p className="mt-1.5 text-[11px] opacity-80 tabular-nums">
                         {cphTransfer.passportControl.queues
+                          .map((q) => {
+                            const range =
+                              formatWaitRange(q.fromMinutes, q.toMinutes) ??
+                              (q.waitMinutes !== null ? `${q.waitMinutes} min` : q.message ?? "—");
+                            return `${q.name}: ${range}`;
+                          })
+                          .join(" · ")}
+                      </p>
+                    )}
+
+                  {cphTransfer?.security?.status === "live" &&
+                    cphTransfer.security.queues.length > 1 && (
+                      <p className="mt-1.5 text-[11px] opacity-80 tabular-nums">
+                        {cphTransfer.security.queues
                           .map((q) => {
                             const range =
                               formatWaitRange(q.fromMinutes, q.toMinutes) ??
