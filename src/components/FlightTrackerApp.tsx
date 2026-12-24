@@ -19,11 +19,13 @@ import {
   X,
 } from "lucide-react";
 import { resolveAirport } from "@/lib/airports";
+import { formatClock, getHeaderClocks } from "@/lib/clocks";
 import {
   assessConnections,
   computeJourneyLegs,
   getWorstConnectionRisk,
 } from "@/lib/connectionRisk";
+import { isKnownGate } from "@/lib/cphTransfer";
 import { computeLegTelemetry } from "@/lib/flightMath";
 import { buildShareQuery, parseShareParams } from "@/lib/shareLink";
 import { sanitizeSavedJourneys } from "@/lib/storage";
@@ -32,6 +34,7 @@ import type {
   Airport,
   AirportWeather,
   ConnectionRiskLevel,
+  CphTransferInfo,
   FlightLeg,
   HealthStatus,
   InboundAircraftStatus,
@@ -70,22 +73,6 @@ const RISK_PILL: Record<ConnectionRiskLevel, string> = {
   missed: "bg-md-error-container text-md-on-error-container",
   cancelled: "bg-md-error-container text-md-on-error-container",
 };
-
-function formatClock(now: Date, timeZone: string): string {
-  try {
-    return now.toLocaleTimeString("en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-      timeZone,
-    });
-  } catch {
-    return now.toLocaleTimeString("en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-      timeZone: "UTC",
-    });
-  }
-}
 
 export default function FlightTrackerApp() {
   const [journeys, setJourneys] = useState<Journey[]>([]);
@@ -126,14 +113,18 @@ export default function FlightTrackerApp() {
     () => new Set()
   );
   const [inboundRefreshSignal, setInboundRefreshSignal] = useState(0);
+  const [cphTransfer, setCphTransfer] = useState<CphTransferInfo | null>(null);
+  const [cphTransferLoading, setCphTransferLoading] = useState(false);
+  const [cphTransferError, setCphTransferError] = useState<string | null>(null);
+  const [cphTransferRefreshSignal, setCphTransferRefreshSignal] = useState(0);
+  const cphForceRefreshRef = useRef(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [initialLookupFlights, setInitialLookupFlights] = useState<
     [string, string] | undefined
   >(undefined);
   const [banner, setBanner] = useState<StatusBanner | null>(null);
   const [mapWarning, setMapWarning] = useState<string | null>(null);
-  const [ukClock, setUkClock] = useState("");
-  const [ltClock, setLtClock] = useState("");
+  const [clockNow, setClockNow] = useState<Date | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const lastNowUpdateRef = useRef(0);
 
@@ -269,12 +260,11 @@ export default function FlightTrackerApp() {
     };
   }, []);
 
-  // 4. Local clocks for Manchester (UK) & Palanga (LT) + 1-min progress refresh
+  // 4. Local clocks for UK, transfer airport & Lithuania + 1-min progress refresh
   useEffect(() => {
     const updateClock = () => {
       const now = new Date();
-      setUkClock(formatClock(now, "Europe/London"));
-      setLtClock(formatClock(now, "Europe/Vilnius"));
+      setClockNow(now);
       if (now.getTime() - lastNowUpdateRef.current >= 60_000) {
         lastNowUpdateRef.current = now.getTime();
         setNowMs(now.getTime());
@@ -357,6 +347,11 @@ export default function FlightTrackerApp() {
     [connections]
   );
 
+  const headerClocks = useMemo(
+    () => getHeaderClocks(computedLegs, connections),
+    [computedLegs, connections]
+  );
+
   const activeLeg = useMemo(
     () => computedLegs.find((l) => l.id === activeLegId) ?? computedLegs[0] ?? null,
     [computedLegs, activeLegId]
@@ -417,6 +412,81 @@ export default function FlightTrackerApp() {
       cancelled = true;
     };
   }, [journeyAirportIcaos]);
+
+  // 5b. Look up CPH gate walk time & passport control wait time once both gates are known
+  const cphAirportIata = worstRisk?.airportIata;
+  const cphFromGate = worstRisk?.fromGate ?? "";
+  const cphToGate = worstRisk?.toGate ?? "";
+  const cphSchengenCrossing = worstRisk?.schengenCrossing ?? "none";
+
+  useEffect(() => {
+    if (
+      cphAirportIata !== "CPH" ||
+      !isKnownGate(cphFromGate) ||
+      !isKnownGate(cphToGate)
+    ) {
+      cphForceRefreshRef.current = false;
+      Promise.resolve().then(() => {
+        setCphTransfer(null);
+        setCphTransferError(null);
+        setCphTransferLoading(false);
+      });
+      return;
+    }
+
+    const forceRefresh = cphForceRefreshRef.current;
+    cphForceRefreshRef.current = false;
+
+    const query = new URLSearchParams({
+      fromGate: cphFromGate,
+      toGate: cphToGate,
+      schengenCrossing: cphSchengenCrossing,
+    });
+    if (forceRefresh) {
+      query.set("refresh", "1");
+    }
+
+    let cancelled = false;
+    Promise.resolve()
+      .then(() => {
+        if (!cancelled) {
+          setCphTransferLoading(true);
+          setCphTransferError(null);
+        }
+        return fetch(`/api/cph-transfer?${query.toString()}`);
+      })
+      .then(async (res) => {
+        const data = (await res.json().catch(() => ({}))) as Partial<CphTransferInfo> & {
+          error?: string;
+        };
+        if (cancelled) return;
+        if (!res.ok) {
+          setCphTransferError(
+            data.error ?? `CPH transfer lookup failed (HTTP ${res.status}).`
+          );
+          return;
+        }
+        setCphTransfer(data as CphTransferInfo);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCphTransferError("Network error while checking CPH transfer times.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCphTransferLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    cphAirportIata,
+    cphFromGate,
+    cphToGate,
+    cphSchengenCrossing,
+    cphTransferRefreshSignal,
+  ]);
 
   // 6. Lazy-fetch RainViewer precipitation radar frames only when Globe radar is enabled
   useEffect(() => {
@@ -672,6 +742,8 @@ export default function FlightTrackerApp() {
       setWeatherList([]);
       setWeatherError(null);
       setInboundByLegId({});
+      setCphTransfer(null);
+      setCphTransferError(null);
       setBanner(null);
     },
     [journeys]
@@ -684,6 +756,8 @@ export default function FlightTrackerApp() {
     setWeatherList([]);
     setWeatherError(null);
     setInboundByLegId({});
+    setCphTransfer(null);
+    setCphTransferError(null);
     setBanner(null);
   }, []);
 
@@ -697,9 +771,16 @@ export default function FlightTrackerApp() {
         setWeatherList([]);
         setWeatherError(null);
         setInboundByLegId({});
+        setCphTransfer(null);
+        setCphTransferError(null);
       }
       return remaining;
     });
+  }, []);
+
+  const handleRefreshCphTransfer = useCallback(() => {
+    cphForceRefreshRef.current = true;
+    setCphTransferRefreshSignal((n) => n + 1);
   }, []);
 
   const handleOpenAddModal = useCallback((presetId?: string | null) => {
@@ -758,6 +839,8 @@ export default function FlightTrackerApp() {
       );
       setNowMs(Date.now());
       setInboundRefreshSignal((n) => n + 1);
+      cphForceRefreshRef.current = true;
+      setCphTransferRefreshSignal((n) => n + 1);
 
       if (failures.length > 0) {
         setBanner({
@@ -875,21 +958,26 @@ export default function FlightTrackerApp() {
               </button>
             </div>
 
-            {/* UK & Lithuania Local Clocks */}
+            {/* UK, Transfer Airport & Lithuania Local Clocks */}
             <div
-              className={`hidden items-center gap-2.5 text-xs font-medium text-md-on-surface-variant tabular-nums sm:flex ${
+              className={`hidden shrink-0 items-center gap-2 text-xs font-medium text-md-on-surface-variant tabular-nums sm:flex ${
                 isGlobeView
                   ? "pointer-events-auto rounded-full bg-md-surface-container/95 px-3.5 py-2 shadow-lg backdrop-blur-md"
                   : ""
               }`}
             >
-              <span>
-                <span className="opacity-65">UK</span> {ukClock || "--:--"}
-              </span>
-              <span className="opacity-30">|</span>
-              <span>
-                <span className="opacity-65">LT</span> {ltClock || "--:--"}
-              </span>
+              {headerClocks.map((clock, idx) => (
+                <span
+                  key={clock.label}
+                  className="inline-flex items-center gap-2 whitespace-nowrap"
+                >
+                  {idx > 0 && <span className="opacity-30">|</span>}
+                  <span title={clock.title}>
+                    <span className="opacity-65">{clock.label}</span>{" "}
+                    {clockNow ? formatClock(clockNow, clock.timeZone) : "--:--"}
+                  </span>
+                </span>
+              ))}
             </div>
           </div>
         </header>
@@ -949,6 +1037,10 @@ export default function FlightTrackerApp() {
               inboundLoadingLegIds={inboundLoadingLegIds}
               enrichmentByLegId={enrichmentByLegId}
               enrichmentLoadingLegId={enrichmentLoadingLegId}
+              cphTransfer={cphTransfer}
+              cphTransferLoading={cphTransferLoading}
+              cphTransferError={cphTransferError}
+              onRefreshCphTransfer={handleRefreshCphTransfer}
             />
           </main>
         )}

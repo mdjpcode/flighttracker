@@ -206,10 +206,45 @@ export interface RadarFrame {
   tileUrlTemplate: string;
 }
 
+export interface CphPassportQueue {
+  name: string;
+  fromMinutes: number | null;
+  toMinutes: number | null;
+  waitMinutes: number | null;
+  message?: string;
+}
+
+export interface CphPassportControlInfo {
+  status: "live" | "unconfigured" | "unavailable" | "not_required";
+  locationName?: string;
+  queues: CphPassportQueue[];
+  minMinutes: number | null;
+  maxMinutes: number | null;
+  updatedAtUtc?: string;
+  cached?: boolean;
+  stale?: boolean;
+  error?: string;
+}
+
+export interface CphTransferInfo {
+  airportIata: "CPH";
+  fromGate: string;
+  toGate: string;
+  walkMinutes: number | null;
+  walkIsEstimate: true;
+  walkNote: string;
+  requiresPassportControl: boolean;
+  passportControl: CphPassportControlInfo;
+  mapUrl: string;
+  checkedAtUtc: string;
+  cphApiConfigured: boolean;
+}
+
 export interface HealthStatus {
   aviationStackConfigured: boolean;
   airLabsConfigured: boolean;
   adsbLolKeyConfigured: boolean;
+  cphApiConfigured: boolean;
   cesiumIonConfigured: boolean;
   timestamp: string;
 }

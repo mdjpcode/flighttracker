@@ -10,7 +10,7 @@ import type {
 const MS_PER_MINUTE = 60_000;
 
 export const BUFFER_RED_MAX_EXCLUSIVE = 45;   // < 45 min => Red
-export const BUFFER_AMBER_MAX_EXCLUSIVE = 115; // 45–114 min => Amber; >= 115 min => Green
+export const BUFFER_AMBER_MAX_EXCLUSIVE = 71; // 45–70 min => Amber; >= 71 min => Green
 
 function addMinutes(isoUtc: string, minutes: number): string {
   const date = new Date(isoUtc);
@@ -102,8 +102,8 @@ export function computeJourneyLegs(
  * Assess connection buffer between consecutive single-ticket legs:
  * - Cancelled => "cancelled" (Red)
  * - < 45 min  => "missed" (Red)
- * - 45–114 min => "tight" (Amber)
- * - >= 115 min => "safe" (Green)
+ * - 45–70 min => "tight" (Amber)
+ * - >= 71 min => "safe" (Green)
  */
 export function assessConnections(
   computedLegs: ComputedLeg[]

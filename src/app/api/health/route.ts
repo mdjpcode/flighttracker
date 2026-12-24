@@ -8,6 +8,7 @@ export async function GET() {
     aviationStackConfigured: Boolean(process.env.AVIATIONSTACK_API_KEY?.trim()),
     airLabsConfigured: Boolean(process.env.AIRLABS_API_KEY?.trim()),
     adsbLolKeyConfigured: Boolean(process.env.ADSBLOL_API_KEY?.trim()),
+    cphApiConfigured: Boolean(process.env.CPH_API_KEY?.trim()),
     cesiumIonConfigured: Boolean(
       process.env.NEXT_PUBLIC_CESIUM_ION_TOKEN?.trim()
     ),

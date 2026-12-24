@@ -5,13 +5,14 @@ Mobile-first flight journey and connection tracker built for regular family trip
 ## Features
 - **Material Design 3 mobile-first view** (default): tonal dark surfaces with no WebGL required on phones, focused on one question — *how much transfer buffer is left?*
 - **Simple two-box setup & share links**: enter `Flight 1` and `Flight 2` (or enter times manually), then share a clean `?f1=...&f2=...` link (or compact `?trip=...` link for manual trips).
-- **Single-ticket transfer buffer**: displays one simple number in minutes — **Red** (`< 45 min` or cancelled), **Amber** (`45–114 min`), **Green** (`115+ min`).
+- **Single-ticket transfer buffer**: displays one simple number in minutes — **Red** (`< 45 min` or cancelled), **Amber** (`45–70 min`), **Green** (`71+ min`).
+- **CPH gate walk & passport control lookup**: when both CPH gates are known, estimates pier-to-pier walking time locally (calibrated from CPH map samples, with a direct link to verify live on `cph.dk/en/practical/cph-map`) and fetches live passport control queue times via the official CPH Wait Time API (`/api/cph-transfer`) with a manual Refresh button.
 - **Pre-departure inbound aircraft check**: checks whether the incoming aircraft has arrived at the departure airport via ADSB.lol (with optional AirLabs fallback) and `adsbdb` route lookup (`/api/inbound`).
 - **Live flight status & GPS**: AviationStack with automatic **AirLabs** fallback (`/api/flights`) and **ADSB.lol** live GPS position enrichment for airborne flights.
 - **Unified Airport Weather**: live temperature, wind (mph), gusts, and plain-English conditions via `/api/weather` — including **Palanga / Klaipėda (`PLQ`)** wind direction, runway `01/19` crosswind, and calm/breezy/strong/severe status inline.
 - **Collapsible aircraft photo & details**: optional Planespotters.net photo and airframe info (`/api/aircraft`).
 - **Optional 3D Globe view**: lazy-loaded CesiumJS globe with `3D` / `2D` modes, RainViewer precipitation radar loop (`/api/radar`), and airport pins — only downloaded when switched to.
-- **UK & Lithuania local clocks**: displays both `Europe/London` and `Europe/Vilnius` times side-by-side alongside airport-local DST-safe departure and arrival times.
+- **UK, transfer airport & Lithuania local clocks**: displays `Europe/London`, the active transfer airport's local time (e.g. `AMS`, `CPH`), and `Europe/Vilnius` side-by-side alongside airport-local DST-safe departure and arrival times.
 
 ## Environment Variables
 Copy `.env.example` to `.env.local` (or configure in Vercel Project Settings → Environment Variables):
@@ -19,6 +20,7 @@ Copy `.env.example` to `.env.local` (or configure in Vercel Project Settings →
 - `AVIATIONSTACK_API_KEY` *(server-only — required unless `AIRLABS_API_KEY` is set)*
 - `AIRLABS_API_KEY` *(optional, server-only — primary or automatic fallback for `/api/flights`)*
 - `ADSBLOL_API_KEY` *(optional, server-only — raises ADSB.lol live GPS quota from 500 to 1,000+ req/day)*
+- `CPH_API_KEY` *(optional, server-only — Copenhagen Airport Developer Portal Starter key for live passport control wait times at CPH)*
 - `NEXT_PUBLIC_CESIUM_ION_TOKEN` *(optional — enables Cesium World Imagery & World Terrain in Globe view; falls back to OpenStreetMap)*
 
 Never commit `.env` or `.env.local` files.

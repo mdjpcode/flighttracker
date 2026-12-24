@@ -57,7 +57,7 @@ describe("connectionRisk engine", () => {
     expect(getWorstConnectionRisk([])).toBeNull();
   });
 
-  it("classifies buffer thresholds strictly (<45 red, 45-114 amber, >=115 green)", () => {
+  it("classifies buffer thresholds strictly (<45 red, 45-70 amber, >=71 green)", () => {
     const makePair = (layoverMinutes: number): FlightLeg[] => {
       const arrivalMs = new Date("2026-12-24T07:20:00.000Z").getTime();
       const depIso = new Date(arrivalMs + layoverMinutes * 60_000).toISOString();
@@ -90,15 +90,15 @@ describe("connectionRisk engine", () => {
     expect(amber45.riskLevel).toBe("tight");
     expect(amber45.headline).toBe("45 min");
 
-    const amber114 = assessConnections(computeJourneyLegs(makePair(114)))[0];
-    expect(amber114.effectiveBufferMinutes).toBe(114);
-    expect(amber114.riskLevel).toBe("tight");
-    expect(amber114.headline).toBe("114 min");
+    const amber70 = assessConnections(computeJourneyLegs(makePair(70)))[0];
+    expect(amber70.effectiveBufferMinutes).toBe(70);
+    expect(amber70.riskLevel).toBe("tight");
+    expect(amber70.headline).toBe("70 min");
 
-    const green115 = assessConnections(computeJourneyLegs(makePair(115)))[0];
-    expect(green115.effectiveBufferMinutes).toBe(115);
-    expect(green115.riskLevel).toBe("safe");
-    expect(green115.headline).toBe("115 min");
+    const green71 = assessConnections(computeJourneyLegs(makePair(71)))[0];
+    expect(green71.effectiveBufferMinutes).toBe(71);
+    expect(green71.riskLevel).toBe("safe");
+    expect(green71.headline).toBe("71 min");
 
     const negative = assessConnections(computeJourneyLegs(makePair(-10)))[0];
     expect(negative.effectiveBufferMinutes).toBe(-10);
@@ -131,7 +131,7 @@ describe("connectionRisk engine", () => {
     expect(conn.airportChange).toBe(true);
     expect(conn.toAirportIata).toBe("LGW");
     expect(conn.effectiveBufferMinutes).toBe(100);
-    expect(conn.riskLevel).toBe("tight");
+    expect(conn.riskLevel).toBe("safe");
   });
 
   it("flags international transfer for international-to-international transit via JFK", () => {
@@ -143,9 +143,16 @@ describe("connectionRisk engine", () => {
     expect(conn.isInternationalTransfer).toBe(true);
   });
 
-  it("shifts connection from amber to red as live inbound delay grows", () => {
+  it("shifts connection from green to amber to red as live inbound delay grows", () => {
     const onTimeLegs = computeJourneyLegs(BASE_LEGS); // 100m
-    expect(assessConnections(onTimeLegs)[0].riskLevel).toBe("tight");
+    expect(assessConnections(onTimeLegs)[0].riskLevel).toBe("safe");
+
+    const amber70Legs = computeJourneyLegs([
+      { ...BASE_LEGS[0], delayMinutes: 30 }, // 70m
+      BASE_LEGS[1],
+    ]);
+    expect(assessConnections(amber70Legs)[0].riskLevel).toBe("tight");
+    expect(assessConnections(amber70Legs)[0].headline).toBe("70 min");
 
     const tightLegs = computeJourneyLegs([
       { ...BASE_LEGS[0], delayMinutes: 55 }, // 45m
@@ -170,7 +177,7 @@ describe("connectionRisk engine", () => {
     const [conn] = assessConnections(computeJourneyLegs(diffTerminal));
     expect(conn.terminalChange).toBe(true);
     expect(conn.effectiveBufferMinutes).toBe(100);
-    expect(conn.riskLevel).toBe("tight");
+    expect(conn.riskLevel).toBe("safe");
   });
 
   it("flags cancelled legs regardless of buffer", () => {
@@ -211,7 +218,7 @@ describe("connectionRisk engine", () => {
     expect(amsConn.schengenCrossing).toBe("entering");
     expect(amsConn.isInternationalTransfer).toBe(true);
     expect(amsConn.effectiveBufferMinutes).toBe(110);
-    expect(amsConn.riskLevel).toBe("tight");
+    expect(amsConn.riskLevel).toBe("safe");
     expect(amsConn.headline).toBe("110 min");
 
     const cphInbound: FlightLeg[] = [

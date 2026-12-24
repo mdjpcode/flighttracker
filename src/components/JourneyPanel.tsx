@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
+  Footprints,
   Globe,
   Loader2,
   Plane,
@@ -16,17 +18,20 @@ import {
   Plus,
   RefreshCw,
   Share2,
+  ShieldCheck,
   Trash2,
   XCircle,
 } from "lucide-react";
 import { resolveAirport } from "@/lib/airports";
 import { formatMinutesCompact } from "@/lib/connectionRisk";
+import { CPH_MAP_URL, isKnownGate } from "@/lib/cphTransfer";
 import type {
   AircraftEnrichment,
   AirportWeather,
   ComputedLeg,
   ConnectionAssessment,
   ConnectionRiskLevel,
+  CphTransferInfo,
   InboundAircraftStatus,
   Journey,
   LivePositionSource,
@@ -59,6 +64,10 @@ interface JourneyPanelProps {
   inboundLoadingLegIds: Set<string>;
   enrichmentByLegId: Record<string, AircraftEnrichment | null>;
   enrichmentLoadingLegId: string | null;
+  cphTransfer?: CphTransferInfo | null;
+  cphTransferLoading?: boolean;
+  cphTransferError?: string | null;
+  onRefreshCphTransfer?: () => void;
 }
 
 const BUFFER_CARD_STYLE: Record<ConnectionRiskLevel, string> = {
@@ -195,6 +204,17 @@ function formatUpdatedAgo(iso?: string): string | null {
   const mins = Math.round(diffSec / 60);
   if (mins < 60) return `${mins}m ago`;
   return `${Math.round(mins / 60)}h ago`;
+}
+
+function formatWaitRange(
+  fromMinutes: number | null,
+  toMinutes: number | null
+): string | null {
+  if (fromMinutes === null && toMinutes === null) return null;
+  if (fromMinutes !== null && toMinutes !== null && fromMinutes !== toMinutes) {
+    return `${fromMinutes}–${toMinutes} min`;
+  }
+  return `${fromMinutes ?? toMinutes} min`;
 }
 
 function formatLiveSource(source?: LivePositionSource): string {
@@ -355,6 +375,10 @@ export default function JourneyPanel({
   inboundLoadingLegIds,
   enrichmentByLegId,
   enrichmentLoadingLegId,
+  cphTransfer = null,
+  cphTransferLoading = false,
+  cphTransferError = null,
+  onRefreshCphTransfer,
 }: JourneyPanelProps) {
   const [expandedAircraftLegIds, setExpandedAircraftLegIds] = useState<Set<string>>(
     () => new Set()
@@ -494,7 +518,7 @@ export default function JourneyPanel({
         </div>
       )}
 
-      {/* Hero Transfer Buffer Card (simple number: <45 red, 45-114 amber, >=115 green) */}
+      {/* Hero Transfer Buffer Card (simple number: <45 red, 45-70 amber, >=71 green) */}
       {worstRisk && (
         <section
           className={`rounded-[28px] px-6 py-5 sm:py-6 ${
@@ -519,6 +543,122 @@ export default function JourneyPanel({
             <span className="opacity-80">Dep gate</span>
             <span className="text-sm font-bold">{worstRisk.toGate || "TBD"}</span>
           </div>
+
+          {worstRisk.airportIata === "CPH" && (
+            <div className="mt-2.5 border-t border-current/10 pt-2.5 text-xs">
+              {!(isKnownGate(worstRisk.fromGate) && isKnownGate(worstRisk.toGate)) ? (
+                <p className="text-[11px] opacity-75">
+                  Walk &amp; passport wait times load once both gates are known.
+                </p>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 tabular-nums">
+                      <span
+                        className="inline-flex items-center gap-1.5 font-medium"
+                        title={cphTransfer?.walkNote ?? "Estimated CPH pier-to-pier walk"}
+                      >
+                        <Footprints className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                        {cphTransferLoading && !cphTransfer ? (
+                          <span className="opacity-80">Checking walk &amp; passport…</span>
+                        ) : cphTransfer && cphTransfer.walkMinutes !== null ? (
+                          <span>
+                            {cphTransfer.walkMinutes === 0
+                              ? "0 min (same gate)"
+                              : `~${cphTransfer.walkMinutes} min walk est.`}
+                          </span>
+                        ) : cphTransfer ? (
+                          <span className="opacity-80">Walk time unavailable</span>
+                        ) : (
+                          <span className="opacity-80">Walk time pending</span>
+                        )}
+                      </span>
+
+                      {cphTransfer?.requiresPassportControl && (
+                        <span
+                          className="inline-flex items-center gap-1.5 font-medium"
+                          title={
+                            cphTransfer.passportControl.error ??
+                            cphTransfer.passportControl.locationName ??
+                            "Passport control wait time"
+                          }
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                          {cphTransfer.passportControl.status === "live" ? (
+                            <span>
+                              Passport{" "}
+                              {formatWaitRange(
+                                cphTransfer.passportControl.minMinutes,
+                                cphTransfer.passportControl.maxMinutes
+                              ) ?? "open"}
+                              {cphTransfer.passportControl.stale ? " (cached)" : ""}
+                              {formatUpdatedAgo(cphTransfer.passportControl.updatedAtUtc)
+                                ? ` · ${formatUpdatedAgo(cphTransfer.passportControl.updatedAtUtc)}`
+                                : ""}
+                            </span>
+                          ) : cphTransfer.passportControl.status === "unconfigured" ? (
+                            <span className="opacity-80">
+                              Passport wait: set CPH_API_KEY
+                            </span>
+                          ) : (
+                            <span className="opacity-80">
+                              Passport wait unavailable
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {onRefreshCphTransfer && (
+                        <button
+                          type="button"
+                          onClick={onRefreshCphTransfer}
+                          disabled={cphTransferLoading}
+                          aria-label="Refresh CPH walk and passport control times"
+                          className="inline-flex items-center gap-1 rounded-full bg-current/10 px-2.5 py-1 text-[11px] font-medium transition hover:bg-current/15 disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            className={`h-3 w-3 ${cphTransferLoading ? "animate-spin" : ""}`}
+                          />
+                          <span>Refresh</span>
+                        </button>
+                      )}
+                      <a
+                        href={cphTransfer?.mapUrl ?? CPH_MAP_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-full bg-current/10 px-2.5 py-1 text-[11px] font-medium transition hover:bg-current/15"
+                      >
+                        <span>CPH map</span>
+                        <ExternalLink className="h-3 w-3 opacity-80" />
+                      </a>
+                    </div>
+                  </div>
+
+                  {cphTransfer?.passportControl.status === "live" &&
+                    cphTransfer.passportControl.queues.length > 1 && (
+                      <p className="mt-1.5 text-[11px] opacity-80 tabular-nums">
+                        {cphTransfer.passportControl.queues
+                          .map((q) => {
+                            const range =
+                              formatWaitRange(q.fromMinutes, q.toMinutes) ??
+                              (q.waitMinutes !== null ? `${q.waitMinutes} min` : q.message ?? "—");
+                            return `${q.name}: ${range}`;
+                          })
+                          .join(" · ")}
+                      </p>
+                    )}
+
+                  {cphTransferError && (
+                    <p className="mt-1.5 text-[11px] font-medium opacity-90">
+                      {cphTransferError}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </section>
       )}
 

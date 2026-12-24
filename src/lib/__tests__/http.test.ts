@@ -4,12 +4,16 @@ import { safeReadJson, sanitizeErrorMessage } from "../http";
 describe("http helpers", () => {
   it("redacts sensitive query parameters and bearer tokens from error strings", () => {
     const scrubbed = sanitizeErrorMessage(
-      "Failed GET https://api.aviationstack.com/v1/flights?access_key=SECRET123&flight_iata=BA117 client_secret=XYZ Authorization: Bearer tok_abc"
+      "Failed GET https://api.aviationstack.com/v1/flights?access_key=SECRET123&api-key=CPHSECRET API-Key: CPHHEADER client_secret=XYZ Authorization: Bearer tok_abc"
     );
     expect(scrubbed).not.toContain("SECRET123");
+    expect(scrubbed).not.toContain("CPHSECRET");
+    expect(scrubbed).not.toContain("CPHHEADER");
     expect(scrubbed).not.toContain("XYZ");
     expect(scrubbed).not.toContain("tok_abc");
     expect(scrubbed).toContain("access_key=[REDACTED]");
+    expect(scrubbed).toContain("api_key=[REDACTED]");
+    expect(scrubbed).toContain("API-Key: [REDACTED]");
     expect(scrubbed).toContain("client_secret=[REDACTED]");
     expect(scrubbed).toContain("Authorization: Bearer [REDACTED]");
   });
