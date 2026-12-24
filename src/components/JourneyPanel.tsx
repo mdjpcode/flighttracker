@@ -12,11 +12,11 @@ import {
   ExternalLink,
   Footprints,
   Globe,
+  Link2,
   Loader2,
   Plane,
   Plus,
   RefreshCw,
-  Share2,
   ShieldCheck,
   Trash2,
   XCircle,
@@ -398,8 +398,8 @@ export default function JourneyPanel({
               </>
             ) : (
               <>
-                <Share2 className="h-3.5 w-3.5" />
-                <span>Share</span>
+                <Link2 className="h-3.5 w-3.5" />
+                <span>Copy link</span>
               </>
             )}
           </button>

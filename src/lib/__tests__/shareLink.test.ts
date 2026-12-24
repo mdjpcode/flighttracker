@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { buildShareQuery, parseShareParams } from "../shareLink";
+import { describe, expect, it, vi } from "vitest";
+import { buildShareQuery, copyShareLink, parseShareParams } from "../shareLink";
 import type { Journey } from "../types";
 
 const SAMPLE_LIVE_JOURNEY: Journey = {
@@ -86,5 +86,102 @@ describe("shareLink", () => {
     expect(parseShareParams(new URLSearchParams(""))).toBeNull();
     expect(parseShareParams(new URLSearchParams("?trip=not-valid-base64!!!"))).toBeNull();
     expect(parseShareParams(new URLSearchParams("?f1=@@@"))).toBeNull();
+  });
+});
+
+function createMockDocument(execResult: boolean | Error) {
+  const textarea = {
+    value: "",
+    style: {} as Record<string, string>,
+    setAttribute: vi.fn(),
+    focus: vi.fn(),
+    select: vi.fn(),
+    setSelectionRange: vi.fn(),
+    remove: vi.fn(),
+  };
+  const body = {
+    appendChild: vi.fn(),
+  };
+  const execCommand = vi.fn(() => {
+    if (execResult instanceof Error) throw execResult;
+    return execResult;
+  });
+
+  const documentMock = {
+    body,
+    createElement: vi.fn(() => textarea),
+    execCommand,
+  } as unknown as Pick<Document, "body" | "createElement" | "execCommand">;
+
+  return { documentMock, textarea, body, execCommand };
+}
+
+describe("copyShareLink", () => {
+  const url = "https://example.com/?f1=KL1072&f2=BT342";
+
+  it("returns false for empty or whitespace URLs without touching clipboard", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    expect(await copyShareLink("   ", { clipboard: { writeText } })).toBe(false);
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("copies directly using Clipboard API when available", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const { documentMock, execCommand } = createMockDocument(true);
+
+    expect(
+      await copyShareLink(url, {
+        clipboard: { writeText },
+        document: documentMock,
+      })
+    ).toBe(true);
+    expect(writeText).toHaveBeenCalledWith(url);
+    expect(execCommand).not.toHaveBeenCalled();
+  });
+
+  it("falls back to textarea execCommand when Clipboard API rejects", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("Permission denied"));
+    const { documentMock, textarea, body, execCommand } = createMockDocument(true);
+
+    expect(
+      await copyShareLink(url, {
+        clipboard: { writeText },
+        document: documentMock,
+      })
+    ).toBe(true);
+    expect(textarea.value).toBe(url);
+    expect(body.appendChild).toHaveBeenCalledWith(textarea);
+    expect(textarea.focus).toHaveBeenCalled();
+    expect(textarea.select).toHaveBeenCalled();
+    expect(textarea.setSelectionRange).toHaveBeenCalledWith(0, url.length);
+    expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(textarea.remove).toHaveBeenCalled();
+  });
+
+  it("falls back to textarea execCommand when Clipboard API is unavailable", async () => {
+    const { documentMock, textarea, execCommand } = createMockDocument(true);
+
+    expect(
+      await copyShareLink(url, {
+        clipboard: undefined,
+        document: documentMock,
+      })
+    ).toBe(true);
+    expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(textarea.remove).toHaveBeenCalled();
+  });
+
+  it("returns false and removes textarea when fallback copy fails", async () => {
+    const { documentMock, textarea } = createMockDocument(false);
+    expect(await copyShareLink(url, { document: documentMock })).toBe(false);
+    expect(textarea.remove).toHaveBeenCalled();
+
+    const throwing = createMockDocument(new Error("execCommand failed"));
+    expect(await copyShareLink(url, { document: throwing.documentMock })).toBe(false);
+    expect(throwing.textarea.remove).toHaveBeenCalled();
+  });
+
+  it("returns false when neither Clipboard API nor document is available", async () => {
+    expect(await copyShareLink(url, {})).toBe(false);
   });
 });

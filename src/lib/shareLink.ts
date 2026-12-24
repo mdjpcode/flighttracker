@@ -193,3 +193,74 @@ export function parseShareParams(searchParams: URLSearchParams): ParsedShareLink
     flights,
   };
 }
+
+interface ClipboardTarget {
+  clipboard?: {
+    writeText?: (text: string) => Promise<void>;
+  };
+  document?: Pick<Document, "body" | "createElement" | "execCommand">;
+}
+
+/**
+ * Copy a share URL to the clipboard without invoking the native share sheet.
+ * Falls back to a hidden textarea + execCommand when the Clipboard API is unavailable or blocked.
+ */
+export async function copyShareLink(
+  url: string,
+  target?: ClipboardTarget
+): Promise<boolean> {
+  if (!url.trim()) return false;
+
+  const clipboard =
+    target !== undefined
+      ? target.clipboard
+      : typeof navigator !== "undefined"
+        ? navigator.clipboard
+        : undefined;
+
+  if (clipboard && typeof clipboard.writeText === "function") {
+    try {
+      await clipboard.writeText(url);
+      return true;
+    } catch {
+      // Fall through to legacy textarea copy fallback.
+    }
+  }
+
+  const doc =
+    target !== undefined
+      ? target.document
+      : typeof document !== "undefined"
+        ? document
+        : undefined;
+
+  if (
+    !doc ||
+    !doc.body ||
+    typeof doc.createElement !== "function" ||
+    typeof doc.execCommand !== "function"
+  ) {
+    return false;
+  }
+
+  const textarea = doc.createElement("textarea");
+  textarea.value = url;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.top = "0";
+  textarea.style.left = "0";
+  textarea.style.opacity = "0";
+  textarea.style.pointerEvents = "none";
+  doc.body.appendChild(textarea);
+
+  try {
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange?.(0, url.length);
+    return doc.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    textarea.remove();
+  }
+}

@@ -27,7 +27,7 @@ import {
 } from "@/lib/connectionRisk";
 import { isKnownGate } from "@/lib/cphTransfer";
 import { computeLegTelemetry } from "@/lib/flightMath";
-import { buildShareQuery, parseShareParams } from "@/lib/shareLink";
+import { buildShareQuery, copyShareLink, parseShareParams } from "@/lib/shareLink";
 import { sanitizeSavedJourneys } from "@/lib/storage";
 import type {
   AircraftEnrichment,
@@ -122,6 +122,14 @@ export default function FlightTrackerApp() {
   const [cphTransferRefreshSignal, setCphTransferRefreshSignal] = useState(0);
   const cphForceRefreshRef = useRef(false);
   const [shareCopied, setShareCopied] = useState(false);
+  const shareCopiedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (shareCopiedTimeoutRef.current) {
+        clearTimeout(shareCopiedTimeoutRef.current);
+      }
+    };
+  }, []);
   const [initialLookupFlights, setInitialLookupFlights] = useState<
     [string, string] | undefined
   >(undefined);
@@ -793,30 +801,21 @@ export default function FlightTrackerApp() {
       currentJourney
     )}`;
 
-    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
-      try {
-        await navigator.share({
-          title: `Flight tracker: ${currentJourney.title}`,
-          text: `Flight details for ${currentJourney.title} (${currentJourney.subtitle})`,
-          url: shareUrl,
-        });
-        return;
-      } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") {
-          return;
-        }
-      }
-    }
-
-    try {
-      await navigator.clipboard.writeText(shareUrl);
+    const copied = await copyShareLink(shareUrl);
+    if (copied) {
       setShareCopied(true);
       setBanner({
         tone: "info",
         message: "Share link copied — send it to anyone to view these flights.",
       });
-      setTimeout(() => setShareCopied(false), 2500);
-    } catch {
+      if (shareCopiedTimeoutRef.current) {
+        clearTimeout(shareCopiedTimeoutRef.current);
+      }
+      shareCopiedTimeoutRef.current = setTimeout(() => {
+        setShareCopied(false);
+        shareCopiedTimeoutRef.current = null;
+      }, 2500);
+    } else {
       setBanner({
         tone: "warning",
         message: `Copy this share link: ${shareUrl}`,
