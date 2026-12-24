@@ -7,7 +7,6 @@ export type ParsedShareLink =
   | {
       kind: "lookup";
       flights: string[];
-      separateTickets: boolean;
     }
   | {
       kind: "manual";
@@ -27,7 +26,6 @@ type CompactLegTuple = [
 ];
 
 interface CompactManualPayload {
-  t?: 0 | 1;
   l: CompactLegTuple[];
 }
 
@@ -70,14 +68,10 @@ export function buildShareQuery(journey: Journey): string {
       const code = normalizeFlightIata(leg.flightNumber);
       if (code) params.set(`f${idx + 1}`, code);
     });
-    if (journey.separateTickets) {
-      params.set("sep", "1");
-    }
     return `?${params.toString()}`;
   }
 
   const payload: CompactManualPayload = {
-    ...(journey.separateTickets ? { t: 1 } : {}),
     l: journey.legs.slice(0, 4).map((leg) => [
       leg.flightNumber,
       leg.originIata,
@@ -164,10 +158,9 @@ export function parseShareParams(searchParams: URLSearchParams): ParsedShareLink
         kind: "manual",
         journey: {
           id: `shared-${Date.now()}`,
-          travelerName: "Shared",
+          travelerName: routeCodes.join(" → "),
           title: routeCodes.join(" → "),
-          subtitle: routeCodes.join(" → "),
-          separateTickets: parsed.t === 1,
+          subtitle: legs.map((l) => l.flightNumber).join(" · "),
           legs,
         },
       };
@@ -198,6 +191,5 @@ export function parseShareParams(searchParams: URLSearchParams): ParsedShareLink
   return {
     kind: "lookup",
     flights,
-    separateTickets: searchParams.get("sep") === "1",
   };
 }

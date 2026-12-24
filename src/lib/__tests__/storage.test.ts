@@ -59,7 +59,7 @@ describe("storage sanitization", () => {
     expect(sanitizeSavedJourneys("corrupt")).toEqual([]);
   });
 
-  it("preserves separateTickets boolean safely", () => {
+  it("ignores legacy separateTickets field cleanly", () => {
     const baseLeg = {
       id: "l-1",
       flightNumber: "KL1072",
@@ -68,11 +68,10 @@ describe("storage sanitization", () => {
       scheduledDepartureUtc: "2026-12-24T06:00:00.000Z",
       scheduledArrivalUtc: "2026-12-24T07:20:00.000Z",
     };
-    const [separate, single] = sanitizeSavedJourneys([
-      { id: "j-sep", separateTickets: true, legs: [baseLeg] },
-      { id: "j-sgl", separateTickets: "yes", legs: [baseLeg] },
+    const [journey] = sanitizeSavedJourneys([
+      { id: "j-legacy", separateTickets: true, legs: [baseLeg] },
     ]);
-    expect(separate.separateTickets).toBe(true);
-    expect(single.separateTickets).toBe(false);
+    expect(journey.id).toBe("j-legacy");
+    expect("separateTickets" in journey).toBe(false);
   });
 });

@@ -7,7 +7,6 @@ const SAMPLE_LIVE_JOURNEY: Journey = {
   travelerName: "MAN → AMS → PLQ",
   title: "MAN → AMS → PLQ",
   subtitle: "KL1072 · BT342",
-  separateTickets: true,
   legs: [
     {
       id: "l1",
@@ -57,13 +56,12 @@ const SAMPLE_LIVE_JOURNEY: Journey = {
 describe("shareLink", () => {
   it("builds clean ?f1=&f2= query links for live-looked-up journeys", () => {
     const query = buildShareQuery(SAMPLE_LIVE_JOURNEY);
-    expect(query).toBe("?f1=KL1072&f2=BT342&sep=1");
+    expect(query).toBe("?f1=KL1072&f2=BT342");
 
     const parsed = parseShareParams(new URLSearchParams(query));
     expect(parsed).toEqual({
       kind: "lookup",
       flights: ["KL1072", "BT342"],
-      separateTickets: true,
     });
   });
 
@@ -78,7 +76,6 @@ describe("shareLink", () => {
     const parsed = parseShareParams(new URLSearchParams(query));
     expect(parsed?.kind).toBe("manual");
     if (parsed?.kind === "manual") {
-      expect(parsed.journey.separateTickets).toBe(true);
       expect(parsed.journey.legs).toHaveLength(2);
       expect(parsed.journey.legs[0].flightNumber).toBe("KL1072");
       expect(parsed.journey.legs[1].destinationIata).toBe("PLQ");

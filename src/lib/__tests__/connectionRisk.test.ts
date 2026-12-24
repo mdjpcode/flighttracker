@@ -57,17 +57,53 @@ describe("connectionRisk engine", () => {
     expect(getWorstConnectionRisk([])).toBeNull();
   });
 
-  it("classifies a comfortable international-to-domestic connection as safe", () => {
-    const computed = computeJourneyLegs(BASE_LEGS);
-    const [conn] = assessConnections(computed);
+  it("classifies buffer thresholds strictly (<45 red, 45-114 amber, >=115 green)", () => {
+    const makePair = (layoverMinutes: number): FlightLeg[] => {
+      const arrivalMs = new Date("2026-12-24T07:20:00.000Z").getTime();
+      const depIso = new Date(arrivalMs + layoverMinutes * 60_000).toISOString();
+      const arrIso = new Date(arrivalMs + (layoverMinutes + 130) * 60_000).toISOString();
+      return [
+        {
+          ...BASE_LEGS[0],
+          originIata: "MAN",
+          destinationIata: "AMS",
+          scheduledDepartureUtc: "2026-12-24T06:00:00.000Z",
+          scheduledArrivalUtc: "2026-12-24T07:20:00.000Z",
+        },
+        {
+          ...BASE_LEGS[1],
+          originIata: "AMS",
+          destinationIata: "PLQ",
+          scheduledDepartureUtc: depIso,
+          scheduledArrivalUtc: arrIso,
+        },
+      ];
+    };
 
-    // JFK base MCT 45 + 30 international customs = 75m; 100m buffer => +25m over MCT => safe
-    expect(conn.isInternationalTransfer).toBe(true);
-    expect(conn.terminalChange).toBe(false);
-    expect(conn.airportChange).toBe(false);
-    expect(conn.minimumConnectionMinutes).toBe(75);
-    expect(conn.effectiveBufferMinutes).toBe(100);
-    expect(conn.riskLevel).toBe("safe");
+    const red44 = assessConnections(computeJourneyLegs(makePair(44)))[0];
+    expect(red44.effectiveBufferMinutes).toBe(44);
+    expect(red44.riskLevel).toBe("missed");
+    expect(red44.headline).toBe("44 min");
+
+    const amber45 = assessConnections(computeJourneyLegs(makePair(45)))[0];
+    expect(amber45.effectiveBufferMinutes).toBe(45);
+    expect(amber45.riskLevel).toBe("tight");
+    expect(amber45.headline).toBe("45 min");
+
+    const amber114 = assessConnections(computeJourneyLegs(makePair(114)))[0];
+    expect(amber114.effectiveBufferMinutes).toBe(114);
+    expect(amber114.riskLevel).toBe("tight");
+    expect(amber114.headline).toBe("114 min");
+
+    const green115 = assessConnections(computeJourneyLegs(makePair(115)))[0];
+    expect(green115.effectiveBufferMinutes).toBe(115);
+    expect(green115.riskLevel).toBe("safe");
+    expect(green115.headline).toBe("115 min");
+
+    const negative = assessConnections(computeJourneyLegs(makePair(-10)))[0];
+    expect(negative.effectiveBufferMinutes).toBe(-10);
+    expect(negative.riskLevel).toBe("missed");
+    expect(negative.headline).toBe("-10 min");
   });
 
   it("applies delayMinutes even when AviationStack returns estimated equal to scheduled", () => {
@@ -83,9 +119,10 @@ describe("connectionRisk engine", () => {
     const [conn] = assessConnections(computed);
     expect(conn.effectiveBufferMinutes).toBe(65);
     expect(conn.riskLevel).toBe("tight");
+    expect(conn.headline).toBe("65 min");
   });
 
-  it("detects airport-change self-transfers such as LHR to LGW", () => {
+  it("detects airport-change transfers such as LHR to LGW", () => {
     const legs: FlightLeg[] = [
       { ...BASE_LEGS[0], originIata: "JFK", destinationIata: "LHR" },
       { ...BASE_LEGS[1], originIata: "LGW", destinationIata: "BCN" },
@@ -93,12 +130,11 @@ describe("connectionRisk engine", () => {
     const [conn] = assessConnections(computeJourneyLegs(legs));
     expect(conn.airportChange).toBe(true);
     expect(conn.toAirportIata).toBe("LGW");
-    // LHR base 60 + airport change 90 + intl 15 = 165m (or 150m if intl false)
-    expect(conn.minimumConnectionMinutes).toBeGreaterThanOrEqual(150);
-    expect(conn.riskLevel).toBe("at_risk");
+    expect(conn.effectiveBufferMinutes).toBe(100);
+    expect(conn.riskLevel).toBe("tight");
   });
 
-  it("requires US customs buffer even for international-to-international transit via JFK", () => {
+  it("flags international transfer for international-to-international transit via JFK", () => {
     const legs: FlightLeg[] = [
       BASE_LEGS[0], // LHR -> JFK
       { ...BASE_LEGS[1], destinationIata: "YYZ" }, // JFK -> YYZ
@@ -107,34 +143,33 @@ describe("connectionRisk engine", () => {
     expect(conn.isInternationalTransfer).toBe(true);
   });
 
-  it("shifts connection from safe -> tight -> at_risk -> missed as live inbound delay grows", () => {
+  it("shifts connection from amber to red as live inbound delay grows", () => {
+    const onTimeLegs = computeJourneyLegs(BASE_LEGS); // 100m
+    expect(assessConnections(onTimeLegs)[0].riskLevel).toBe("tight");
+
     const tightLegs = computeJourneyLegs([
-      { ...BASE_LEGS[0], delayMinutes: 20 },
+      { ...BASE_LEGS[0], delayMinutes: 55 }, // 45m
       BASE_LEGS[1],
     ]);
     expect(assessConnections(tightLegs)[0].riskLevel).toBe("tight");
-
-    const atRiskLegs = computeJourneyLegs([
-      { ...BASE_LEGS[0], delayMinutes: 45 },
-      BASE_LEGS[1],
-    ]);
-    expect(assessConnections(atRiskLegs)[0].riskLevel).toBe("at_risk");
+    expect(assessConnections(tightLegs)[0].headline).toBe("45 min");
 
     const missedLegs = computeJourneyLegs([
-      { ...BASE_LEGS[0], delayMinutes: 90 },
+      { ...BASE_LEGS[0], delayMinutes: 56 }, // 44m
       BASE_LEGS[1],
     ]);
     expect(assessConnections(missedLegs)[0].riskLevel).toBe("missed");
+    expect(assessConnections(missedLegs)[0].headline).toBe("44 min");
   });
 
-  it("adds terminal-change penalty when arrival and departure terminals differ", () => {
+  it("detects terminal change when arrival and departure terminals differ", () => {
     const diffTerminal: FlightLeg[] = [
       BASE_LEGS[0],
       { ...BASE_LEGS[1], departureTerminal: "Terminal 4" },
     ];
     const [conn] = assessConnections(computeJourneyLegs(diffTerminal));
     expect(conn.terminalChange).toBe(true);
-    expect(conn.minimumConnectionMinutes).toBe(100);
+    expect(conn.effectiveBufferMinutes).toBe(100);
     expect(conn.riskLevel).toBe("tight");
   });
 
@@ -145,6 +180,7 @@ describe("connectionRisk engine", () => {
     ];
     const [conn] = assessConnections(computeJourneyLegs(cancelled));
     expect(conn.riskLevel).toBe("cancelled");
+    expect(conn.headline).toBe("Cancelled");
   });
 
   it("throws an explicit error on invalid timestamps", () => {
@@ -154,8 +190,8 @@ describe("connectionRisk engine", () => {
     expect(() => computeJourneyLegs(bad)).toThrow(/Invalid ISO timestamp/);
   });
 
-  it("flags Schengen entry passport control for MAN -> AMS -> PLQ", () => {
-    const legs: FlightLeg[] = [
+  it("flags Schengen entry and exit accurately for MAN <-> PLQ routes", () => {
+    const amsOutbound: FlightLeg[] = [
       {
         ...BASE_LEGS[0],
         originIata: "MAN",
@@ -171,40 +207,14 @@ describe("connectionRisk engine", () => {
         scheduledArrivalUtc: "2026-12-24T11:20:00.000Z",
       },
     ];
-    const [conn] = assessConnections(computeJourneyLegs(legs));
-    expect(conn.schengenCrossing).toBe("entering");
-    expect(conn.isInternationalTransfer).toBe(true);
-    expect(conn.securityRecheckRequired).toBe(false);
-    // AMS base 60 + border 30 = 90m; 110m => +20m margin => safe
-    expect(conn.minimumConnectionMinutes).toBe(90);
-    expect(conn.riskLevel).toBe("safe");
-  });
+    const [amsConn] = assessConnections(computeJourneyLegs(amsOutbound));
+    expect(amsConn.schengenCrossing).toBe("entering");
+    expect(amsConn.isInternationalTransfer).toBe(true);
+    expect(amsConn.effectiveBufferMinutes).toBe(110);
+    expect(amsConn.riskLevel).toBe("tight");
+    expect(amsConn.headline).toBe("110 min");
 
-  it("adds transfer security buffer for outbound MAN -> CPH -> PLQ, but not return PLQ -> CPH -> MAN", () => {
-    const outbound: FlightLeg[] = [
-      {
-        ...BASE_LEGS[0],
-        originIata: "MAN",
-        destinationIata: "CPH",
-        scheduledDepartureUtc: "2026-12-24T06:00:00.000Z",
-        scheduledArrivalUtc: "2026-12-24T07:55:00.000Z",
-      },
-      {
-        ...BASE_LEGS[1],
-        originIata: "CPH",
-        destinationIata: "PLQ",
-        scheduledDepartureUtc: "2026-12-24T09:20:00.000Z", // 85m layover
-        scheduledArrivalUtc: "2026-12-24T10:30:00.000Z",
-      },
-    ];
-    const [outConn] = assessConnections(computeJourneyLegs(outbound));
-    expect(outConn.schengenCrossing).toBe("entering");
-    expect(outConn.securityRecheckRequired).toBe(true);
-    expect(outConn.securityExtraMinutes).toBe(15);
-    expect(outConn.minimumConnectionMinutes).toBe(95); // 50 + 30 + 15
-    expect(outConn.riskLevel).toBe("tight");
-
-    const inbound: FlightLeg[] = [
+    const cphInbound: FlightLeg[] = [
       {
         ...BASE_LEGS[0],
         originIata: "PLQ",
@@ -216,42 +226,15 @@ describe("connectionRisk engine", () => {
         ...BASE_LEGS[1],
         originIata: "CPH",
         destinationIata: "MAN",
-        scheduledDepartureUtc: "2026-12-24T13:35:00.000Z", // 85m layover
-        scheduledArrivalUtc: "2026-12-24T15:35:00.000Z",
+        scheduledDepartureUtc: "2026-12-24T14:15:00.000Z", // 125m layover
+        scheduledArrivalUtc: "2026-12-24T16:15:00.000Z",
       },
     ];
-    const [inConn] = assessConnections(computeJourneyLegs(inbound));
+    const [inConn] = assessConnections(computeJourneyLegs(cphInbound));
     expect(inConn.schengenCrossing).toBe("exiting");
-    expect(inConn.securityRecheckRequired).toBe(false);
-    expect(inConn.securityExtraMinutes).toBe(0);
-    expect(inConn.minimumConnectionMinutes).toBe(80); // 50 + 30
-  });
-
-  it("raises buffer and gate-close cutoff for separate tickets at AMS", () => {
-    const legs: FlightLeg[] = [
-      {
-        ...BASE_LEGS[0],
-        originIata: "MAN",
-        destinationIata: "AMS",
-        scheduledDepartureUtc: "2026-12-24T06:00:00.000Z",
-        scheduledArrivalUtc: "2026-12-24T07:20:00.000Z",
-      },
-      {
-        ...BASE_LEGS[1],
-        originIata: "AMS",
-        destinationIata: "PLQ",
-        scheduledDepartureUtc: "2026-12-24T09:10:00.000Z", // 110m layover
-        scheduledArrivalUtc: "2026-12-24T11:20:00.000Z",
-      },
-    ];
-    const [conn] = assessConnections(computeJourneyLegs(legs), {
-      separateTickets: true,
-    });
-    expect(conn.separateTickets).toBe(true);
-    expect(conn.securityRecheckRequired).toBe(true);
-    expect(conn.separateTicketExtraMinutes).toBe(90);
-    expect(conn.minimumConnectionMinutes).toBe(180); // 60 + 30 + 90
-    expect(conn.riskLevel).toBe("at_risk");
+    expect(inConn.effectiveBufferMinutes).toBe(125);
+    expect(inConn.riskLevel).toBe("safe");
+    expect(inConn.headline).toBe("125 min");
   });
 
   it("does not flag Schengen border crossing for intra-Schengen connections", () => {
@@ -262,5 +245,22 @@ describe("connectionRisk engine", () => {
     const [conn] = assessConnections(computeJourneyLegs(legs));
     expect(conn.schengenCrossing).toBe("none");
     expect(conn.isInternationalTransfer).toBe(false);
+  });
+
+  it("picks highest severity across multiple connections", () => {
+    const worst = getWorstConnectionRisk([
+      {
+        ...assessConnections(computeJourneyLegs(BASE_LEGS))[0],
+        riskLevel: "safe",
+        headline: "130 min",
+      },
+      {
+        ...assessConnections(computeJourneyLegs(BASE_LEGS))[0],
+        riskLevel: "missed",
+        headline: "30 min",
+      },
+    ]);
+    expect(worst?.riskLevel).toBe("missed");
+    expect(worst?.headline).toBe("30 min");
   });
 });

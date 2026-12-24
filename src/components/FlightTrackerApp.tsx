@@ -22,7 +22,6 @@ import { resolveAirport } from "@/lib/airports";
 import {
   assessConnections,
   computeJourneyLegs,
-  formatMinutesCompact,
   getWorstConnectionRisk,
 } from "@/lib/connectionRisk";
 import { computeLegTelemetry } from "@/lib/flightMath";
@@ -48,7 +47,7 @@ import JourneyPanel from "./JourneyPanel";
 const CesiumGlobe = dynamic(() => import("./CesiumGlobe"), {
   ssr: false,
   loading: () => (
-    <div className="flex h-full w-full items-center justify-center bg-[#040914] text-sm text-slate-400">
+    <div className="flex h-full w-full items-center justify-center bg-md-surface text-sm text-md-on-surface-variant">
       Loading 3D globe…
     </div>
   ),
@@ -62,15 +61,14 @@ interface StatusBanner {
 }
 
 const STORAGE_KEY = "aeroflight3d.journeys.v1";
-const CHECKLIST_STORAGE_KEY = "manplq.transferChecks.v1";
 const NM_TO_MILES = 1.15078;
 
 const RISK_PILL: Record<ConnectionRiskLevel, string> = {
-  safe: "border-emerald-500/35 bg-emerald-500/15 text-emerald-300",
-  tight: "border-amber-500/35 bg-amber-500/15 text-amber-300",
-  at_risk: "border-orange-500/40 bg-orange-500/20 text-orange-300",
-  missed: "border-rose-500/40 bg-rose-500/20 text-rose-300",
-  cancelled: "border-rose-500/45 bg-rose-500/25 text-rose-200",
+  safe: "bg-md-ok-container text-md-on-ok-container",
+  tight: "bg-md-amber-container text-md-on-amber-container",
+  at_risk: "bg-md-error-container text-md-on-error-container",
+  missed: "bg-md-error-container text-md-on-error-container",
+  cancelled: "bg-md-error-container text-md-on-error-container",
 };
 
 function formatClock(now: Date, timeZone: string): string {
@@ -93,13 +91,10 @@ export default function FlightTrackerApp() {
   const [journeys, setJourneys] = useState<Journey[]>([]);
   const [selectedJourneyId, setSelectedJourneyId] = useState<string | null>(null);
   const [activeLegId, setActiveLegId] = useState<string>("");
-  const [checkedStepsByConnection, setCheckedStepsByConnection] = useState<
-    Record<string, string[]>
-  >({});
   const [isRefreshing, setIsRefreshing] = useState(false);
   const hasHydratedRef = useRef(false);
 
-  // View & optional Globe controls (Journey is the fast default)
+  // View & optional Globe controls
   const [viewMode, setViewMode] = useState<ViewMode>("journey");
   const [cameraMode, setCameraMode] = useState<CameraMode>("globe");
   const [recenterSignal, setRecenterSignal] = useState(0);
@@ -142,30 +137,12 @@ export default function FlightTrackerApp() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const lastNowUpdateRef = useRef(0);
 
-  // 1. Load share link (if present) or saved journeys + checklist ticks after mount
+  // 1. Load share link (if present) or saved journeys after mount
   useEffect(() => {
     let cancelled = false;
     Promise.resolve().then(async () => {
       if (cancelled) return;
       try {
-        const rawChecks = window.localStorage.getItem(CHECKLIST_STORAGE_KEY);
-        if (rawChecks) {
-          const parsedChecks = JSON.parse(rawChecks) as unknown;
-          if (
-            parsedChecks &&
-            typeof parsedChecks === "object" &&
-            !Array.isArray(parsedChecks)
-          ) {
-            const safeChecks: Record<string, string[]> = {};
-            for (const [key, val] of Object.entries(parsedChecks)) {
-              if (Array.isArray(val)) {
-                safeChecks[key] = val.filter((v): v is string => typeof v === "string");
-              }
-            }
-            setCheckedStepsByConnection(safeChecks);
-          }
-        }
-
         const shared = parseShareParams(new URLSearchParams(window.location.search));
         if (shared?.kind === "manual") {
           setJourneys([shared.journey]);
@@ -194,7 +171,11 @@ export default function FlightTrackerApp() {
                   error?: string;
                 };
                 if (!res.ok || !data.leg) {
-                  return { ok: false as const, code, error: data.error ?? `HTTP ${res.status}` };
+                  return {
+                    ok: false as const,
+                    code,
+                    error: data.error ?? `HTTP ${res.status}`,
+                  };
                 }
                 return {
                   ok: true as const,
@@ -223,7 +204,6 @@ export default function FlightTrackerApp() {
               travelerName: routeCodes.join(" → "),
               title: routeCodes.join(" → "),
               subtitle: legs.map((l) => l.flightNumber).join(" · "),
-              separateTickets: shared.separateTickets,
               legs,
             };
             setJourneys([sharedJourney]);
@@ -263,7 +243,7 @@ export default function FlightTrackerApp() {
     };
   }, []);
 
-  // 2. Persist journeys & checklist ticks after hydration
+  // 2. Persist journeys after hydration
   useEffect(() => {
     if (!hasHydratedRef.current) return;
     try {
@@ -272,18 +252,6 @@ export default function FlightTrackerApp() {
       // Storage quota or private browsing restriction
     }
   }, [journeys]);
-
-  useEffect(() => {
-    if (!hasHydratedRef.current) return;
-    try {
-      window.localStorage.setItem(
-        CHECKLIST_STORAGE_KEY,
-        JSON.stringify(checkedStepsByConnection)
-      );
-    } catch {
-      // Storage quota or private browsing restriction
-    }
-  }, [checkedStepsByConnection]);
 
   // 3. Check server-side integration health (booleans only)
   useEffect(() => {
@@ -376,16 +344,13 @@ export default function FlightTrackerApp() {
     }
   }, [currentJourney, nowMs]);
 
-  const isSeparateTickets = Boolean(currentJourney?.separateTickets);
   const connections = useMemo(() => {
     try {
-      return assessConnections(computedLegs, {
-        separateTickets: isSeparateTickets,
-      });
+      return assessConnections(computedLegs);
     } catch {
       return [];
     }
-  }, [computedLegs, isSeparateTickets]);
+  }, [computedLegs]);
 
   const worstRisk = useMemo(
     () => getWorstConnectionRisk(connections),
@@ -417,7 +382,7 @@ export default function FlightTrackerApp() {
     return Array.from(icaos).slice(0, 10);
   }, [currentJourney]);
 
-  // 5. Fetch plain-English weather for airports in the active trip
+  // 5. Fetch plain-English weather (including Klaipėda / Palanga PLQ wind)
   useEffect(() => {
     if (journeyAirportIcaos.length === 0) return;
 
@@ -672,12 +637,11 @@ export default function FlightTrackerApp() {
       try {
         await navigator.share({
           title: `Flight tracker: ${currentJourney.title}`,
-          text: `Live flight & transfer details for ${currentJourney.title} (${currentJourney.subtitle})`,
+          text: `Flight details for ${currentJourney.title} (${currentJourney.subtitle})`,
           url: shareUrl,
         });
         return;
       } catch (err) {
-        // Ignore user cancel; fall through to clipboard otherwise
         if (err instanceof Error && err.name === "AbortError") {
           return;
         }
@@ -689,7 +653,7 @@ export default function FlightTrackerApp() {
       setShareCopied(true);
       setBanner({
         tone: "info",
-        message: "Share link copied — send it to anyone to open these flight details.",
+        message: "Share link copied — send it to anyone to view these flights.",
       });
       setTimeout(() => setShareCopied(false), 2500);
     } catch {
@@ -737,27 +701,6 @@ export default function FlightTrackerApp() {
       return remaining;
     });
   }, []);
-
-  const handleToggleSeparateTickets = useCallback(
-    (journeyId: string, separateTickets: boolean) => {
-      setJourneys((prev) =>
-        prev.map((j) => (j.id === journeyId ? { ...j, separateTickets } : j))
-      );
-    },
-    []
-  );
-
-  const handleToggleChecklistStep = useCallback(
-    (connectionKey: string, stepId: string) => {
-      setCheckedStepsByConnection((prev) => {
-        const current = new Set(prev[connectionKey] ?? []);
-        if (current.has(stepId)) current.delete(stepId);
-        else current.add(stepId);
-        return { ...prev, [connectionKey]: Array.from(current) };
-      });
-    },
-    []
-  );
 
   const handleOpenAddModal = useCallback((presetId?: string | null) => {
     setModalPresetId(presetId ?? null);
@@ -859,16 +802,16 @@ export default function FlightTrackerApp() {
       <div
         className={
           isGlobeView
-            ? "relative h-dvh w-screen overflow-hidden bg-[#040914] text-slate-100"
-            : "min-h-dvh bg-[#040914] text-slate-100"
+            ? "relative h-dvh w-screen overflow-hidden bg-md-surface text-md-on-surface"
+            : "min-h-dvh bg-md-surface text-md-on-surface"
         }
       >
-        {/* Top Navigation Bar */}
+        {/* Material Design 3 Top App Bar */}
         <header
           className={
             isGlobeView
               ? "pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-2 p-3 sm:px-5"
-              : "sticky top-0 z-30 border-b border-slate-800/80 bg-[#040914]/90 backdrop-blur-xl"
+              : "sticky top-0 z-30 bg-md-surface-container-low/95 backdrop-blur-md"
           }
         >
           <div
@@ -882,38 +825,35 @@ export default function FlightTrackerApp() {
             <div
               className={`flex items-center gap-2.5 ${
                 isGlobeView
-                  ? "pointer-events-auto rounded-2xl border border-slate-800/85 bg-slate-950/85 px-3 py-2 shadow-xl backdrop-blur-xl"
+                  ? "pointer-events-auto rounded-full bg-md-surface-container/95 px-3.5 py-2 shadow-lg backdrop-blur-md"
                   : ""
               }`}
             >
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/20 text-sky-400">
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-md-primary-container text-md-on-primary-container">
                 <Plane className="h-4 w-4" />
               </div>
               <div>
-                <h1 className="text-xs font-bold tracking-[0.1em] text-white uppercase sm:text-sm">
+                <h1 className="text-sm font-medium tracking-wide text-md-on-surface">
                   MAN ↔ PLQ
                 </h1>
-                <p className="hidden text-[10px] text-slate-400 sm:block">
-                  via Amsterdam or Copenhagen
-                </p>
               </div>
             </div>
 
-            {/* Journey / 3D Globe Switch */}
+            {/* M3 Segmented View Switch */}
             <div
               role="tablist"
               aria-label="View mode"
-              className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-slate-800/85 bg-slate-950/85 p-1 shadow-xl backdrop-blur-xl"
+              className="pointer-events-auto flex items-center rounded-full border border-md-outline-variant bg-md-surface-container p-1 shadow-sm"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={!isGlobeView}
                 onClick={() => setViewMode("journey")}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition ${
                   !isGlobeView
-                    ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/45"
-                    : "text-slate-400 hover:text-white"
+                    ? "bg-md-secondary-container text-md-on-secondary-container"
+                    : "text-md-on-surface-variant hover:text-md-on-surface"
                 }`}
               >
                 <ListChecks className="h-3.5 w-3.5" />
@@ -924,10 +864,10 @@ export default function FlightTrackerApp() {
                 role="tab"
                 aria-selected={isGlobeView}
                 onClick={() => setViewMode("globe")}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition ${
                   isGlobeView
-                    ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/45"
-                    : "text-slate-400 hover:text-white"
+                    ? "bg-md-secondary-container text-md-on-secondary-container"
+                    : "text-md-on-surface-variant hover:text-md-on-surface"
                 }`}
               >
                 <Globe className="h-3.5 w-3.5" />
@@ -935,42 +875,42 @@ export default function FlightTrackerApp() {
               </button>
             </div>
 
-            {/* Local UK & Lithuania Clocks */}
+            {/* UK & Lithuania Local Clocks */}
             <div
-              className={`hidden items-center gap-2.5 text-[11px] font-medium text-slate-300 tabular-nums sm:flex ${
+              className={`hidden items-center gap-2.5 text-xs font-medium text-md-on-surface-variant tabular-nums sm:flex ${
                 isGlobeView
-                  ? "pointer-events-auto rounded-2xl border border-slate-800/85 bg-slate-950/85 px-3 py-2 shadow-xl backdrop-blur-xl"
+                  ? "pointer-events-auto rounded-full bg-md-surface-container/95 px-3.5 py-2 shadow-lg backdrop-blur-md"
                   : ""
               }`}
             >
               <span>
-                <span className="text-slate-500">UK</span> {ukClock || "--:--"}
+                <span className="opacity-65">UK</span> {ukClock || "--:--"}
               </span>
-              <span className="text-slate-700">|</span>
+              <span className="opacity-30">|</span>
               <span>
-                <span className="text-slate-500">LT</span> {ltClock || "--:--"}
+                <span className="opacity-65">LT</span> {ltClock || "--:--"}
               </span>
             </div>
           </div>
         </header>
 
-        {/* Primary View: Fast Mobile-First Journey & Transfer Tracker */}
+        {/* Primary View: Journey */}
         {!isGlobeView && (
           <main className="mx-auto max-w-3xl px-4 py-5 pb-12">
             {activeBanner && (
               <div
                 role={activeBanner.tone === "error" ? "alert" : "status"}
-                className={`mb-4 flex items-start justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                className={`mb-4 flex items-start justify-between gap-2 rounded-2xl px-4 py-3 text-xs font-medium ${
                   activeBanner.tone === "error"
-                    ? "border-rose-500/40 bg-rose-950/60 text-rose-200"
+                    ? "bg-md-error-container text-md-on-error-container"
                     : activeBanner.tone === "warning"
-                      ? "border-amber-500/35 bg-amber-950/60 text-amber-200"
-                      : "border-sky-500/35 bg-slate-900/90 text-sky-200"
+                      ? "bg-md-amber-container text-md-on-amber-container"
+                      : "bg-md-primary-container text-md-on-primary-container"
                 }`}
               >
                 <div className="flex items-start gap-2">
                   {activeBanner.tone !== "info" && (
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   )}
                   <span className="leading-snug">{activeBanner.message}</span>
                 </div>
@@ -978,9 +918,9 @@ export default function FlightTrackerApp() {
                   type="button"
                   onClick={() => setBanner(null)}
                   aria-label="Dismiss notification"
-                  className="shrink-0 rounded p-0.5 opacity-75 hover:opacity-100"
+                  className="shrink-0 rounded-full p-0.5 opacity-80 hover:opacity-100"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-4 w-4" />
                 </button>
               </div>
             )}
@@ -993,11 +933,9 @@ export default function FlightTrackerApp() {
               onDeleteJourney={handleDeleteJourney}
               onShareJourney={handleShareJourney}
               shareCopied={shareCopied}
-              onToggleSeparateTickets={handleToggleSeparateTickets}
               onRefreshJourney={handleRefreshJourney}
               isRefreshing={isRefreshing}
               legs={computedLegs}
-              connections={connections}
               worstRisk={worstRisk}
               activeLegId={activeLeg?.id ?? ""}
               onSelectLeg={setActiveLegId}
@@ -1011,13 +949,11 @@ export default function FlightTrackerApp() {
               inboundLoadingLegIds={inboundLoadingLegIds}
               enrichmentByLegId={enrichmentByLegId}
               enrichmentLoadingLegId={enrichmentLoadingLegId}
-              checkedStepsByConnection={checkedStepsByConnection}
-              onToggleChecklistStep={handleToggleChecklistStep}
             />
           </main>
         )}
 
-        {/* Optional View: Lazy-Loaded 3D Globe (great on laptop) */}
+        {/* Optional View: Lazy-Loaded 3D Globe */}
         {isGlobeView && (
           <main className="relative h-full w-full">
             <div className="absolute inset-0 z-0">
@@ -1040,9 +976,9 @@ export default function FlightTrackerApp() {
               </ErrorBoundary>
             </div>
 
-            {/* Slim Globe Layer Controls */}
+            {/* M3 Floating Layer Pill Bar */}
             <div className="pointer-events-auto fixed top-16 right-3 z-20 flex flex-wrap items-center justify-end gap-1.5 sm:top-20 sm:right-5">
-              <div className="flex items-center gap-1 rounded-2xl border border-slate-800/85 bg-slate-950/85 p-1 shadow-xl backdrop-blur-xl">
+              <div className="flex items-center gap-1 rounded-full bg-md-surface-container/95 p-1 shadow-lg backdrop-blur-md">
                 <GlobeToolbarButton
                   active={cameraMode === "globe"}
                   onClick={() => setCameraMode("globe")}
@@ -1095,18 +1031,17 @@ export default function FlightTrackerApp() {
               </div>
             </div>
 
-            {/* Banner / Radar Timestamp */}
             {(activeBanner || (isRadarPlaying && activeRadarFrame)) && (
               <div className="pointer-events-none fixed top-28 left-1/2 z-20 flex w-[min(92vw,460px)] -translate-x-1/2 flex-col items-center gap-1.5 sm:top-20">
                 {activeBanner && (
                   <div
                     role={activeBanner.tone === "error" ? "alert" : "status"}
-                    className={`pointer-events-auto flex w-full items-start justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] font-medium shadow-xl backdrop-blur-xl ${
+                    className={`pointer-events-auto flex w-full items-start justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-medium shadow-xl ${
                       activeBanner.tone === "error"
-                        ? "border-rose-500/40 bg-rose-950/90 text-rose-200"
+                        ? "bg-md-error-container text-md-on-error-container"
                         : activeBanner.tone === "warning"
-                          ? "border-amber-500/35 bg-amber-950/90 text-amber-200"
-                          : "border-sky-500/35 bg-slate-950/90 text-sky-200"
+                          ? "bg-md-amber-container text-md-on-amber-container"
+                          : "bg-md-primary-container text-md-on-primary-container"
                     }`}
                   >
                     <span>{activeBanner.message}</span>
@@ -1117,7 +1052,7 @@ export default function FlightTrackerApp() {
                         else setMapWarning(null);
                       }}
                       aria-label="Dismiss notification"
-                      className="shrink-0 opacity-75 hover:opacity-100"
+                      className="shrink-0 opacity-80 hover:opacity-100"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -1125,7 +1060,7 @@ export default function FlightTrackerApp() {
                 )}
 
                 {isRadarPlaying && activeRadarFrame && (
-                  <div className="rounded-full border border-sky-500/35 bg-slate-950/85 px-3 py-1 font-mono text-[11px] text-sky-200 shadow-lg backdrop-blur-xl tabular-nums">
+                  <div className="rounded-full bg-md-surface-container/95 px-3.5 py-1 font-mono text-[11px] text-md-primary shadow-lg tabular-nums">
                     Rain radar{" "}
                     {new Date(activeRadarFrame.time * 1000).toLocaleTimeString(
                       "en-GB",
@@ -1137,22 +1072,20 @@ export default function FlightTrackerApp() {
               </div>
             )}
 
-            {/* Slim Floating Bottom Summary Card on Globe View */}
+            {/* Slim Floating M3 Summary Card */}
             {currentJourney && (
-              <div className="pointer-events-auto fixed inset-x-3 bottom-4 z-20 mx-auto max-w-md rounded-2xl border border-slate-800/90 bg-slate-950/88 p-3.5 shadow-2xl backdrop-blur-xl sm:inset-x-auto sm:left-5 sm:mx-0 sm:w-[360px]">
+              <div className="pointer-events-auto fixed inset-x-3 bottom-4 z-20 mx-auto max-w-md rounded-[24px] bg-md-surface-container/95 p-4 shadow-2xl backdrop-blur-md sm:inset-x-auto sm:left-5 sm:mx-0 sm:w-[360px]">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-white">
-                      {currentJourney.subtitle}
+                    <p className="truncate text-sm font-medium text-md-on-surface">
+                      {currentJourney.title}
                     </p>
                     {activeLeg && activeTelemetry && (
-                      <p className="text-[11px] text-slate-400 tabular-nums">
+                      <p className="text-xs text-md-on-surface-variant tabular-nums">
                         {activeLeg.flightNumber} ·{" "}
                         <span
                           className={
-                            activeTelemetry.isLivePosition
-                              ? "font-medium text-emerald-300"
-                              : ""
+                            activeTelemetry.isLivePosition ? "font-medium text-md-ok" : ""
                           }
                         >
                           {activeTelemetry.isLivePosition
@@ -1173,52 +1106,51 @@ export default function FlightTrackerApp() {
                     onClick={handleRefreshJourney}
                     disabled={isRefreshing}
                     aria-label="Refresh flights"
-                    className="rounded-xl border border-slate-700/80 bg-slate-900 p-2 text-slate-300 transition hover:border-sky-500/50 hover:text-white disabled:opacity-50"
+                    className="flex h-10 w-10 items-center justify-center rounded-full bg-md-surface-container-high text-md-on-surface transition hover:bg-md-surface-container-highest disabled:opacity-50"
                   >
                     <RefreshCw
-                      className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-sky-400" : ""}`}
+                      className={`h-4 w-4 ${isRefreshing ? "animate-spin text-md-primary" : ""}`}
                     />
                   </button>
                 </div>
 
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
                   {computedLegs.map((leg) => (
                     <button
                       key={leg.id}
                       type="button"
                       onClick={() => setActiveLegId(leg.id)}
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      className={`rounded-full px-3 py-1 text-[11px] font-medium transition ${
                         leg.id === activeLeg?.id
-                          ? "border-sky-400/60 bg-sky-500/20 text-sky-100"
-                          : "border-slate-800 bg-slate-900/70 text-slate-400 hover:text-white"
+                          ? "bg-md-primary-container text-md-on-primary-container"
+                          : "bg-md-surface-container-high text-md-on-surface-variant hover:text-md-on-surface"
                       }`}
                     >
-                      {leg.flightNumber} ({leg.originIata}→{leg.destinationIata})
+                      {leg.flightNumber}
                     </button>
                   ))}
 
                   {worstRisk && (
                     <span
-                      className={`ml-auto rounded-lg border px-2 py-1 text-[10px] font-bold uppercase tabular-nums ${
+                      className={`ml-auto rounded-full px-3 py-1 text-xs font-bold tabular-nums ${
                         RISK_PILL[worstRisk.riskLevel]
                       }`}
                     >
-                      {worstRisk.riskLevel.replace("_", " ")} ·{" "}
-                      {formatMinutesCompact(worstRisk.effectiveBufferMinutes)}
+                      {worstRisk.headline}
                     </span>
                   )}
                 </div>
 
                 {activeLeg && (
-                  <div className="mt-2.5 border-t border-slate-800/80 pt-2">
+                  <div className="mt-3 border-t border-md-outline-variant/40 pt-2.5">
                     <button
                       type="button"
                       onClick={() => setShowGlobeAircraft((v) => !v)}
-                      className="flex w-full items-center justify-between text-[11px] font-medium text-slate-300 hover:text-sky-300"
+                      className="flex w-full items-center justify-between text-xs font-medium text-md-primary"
                     >
                       <span className="inline-flex items-center gap-1.5">
-                        <Camera className="h-3.5 w-3.5 text-sky-400" />
-                        Aircraft photo & details
+                        <Camera className="h-3.5 w-3.5" />
+                        Aircraft & photo
                       </span>
                       {showGlobeAircraft ? (
                         <ChevronDown className="h-3.5 w-3.5" />
@@ -1273,10 +1205,10 @@ function GlobeToolbarButton({
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium transition ${
+      className={`inline-flex min-h-9 items-center gap-1 rounded-full px-3 text-xs font-medium transition ${
         active
-          ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/45"
-          : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
+          ? "bg-md-secondary-container text-md-on-secondary-container"
+          : "text-md-on-surface-variant hover:text-md-on-surface"
       }`}
     >
       {icon}

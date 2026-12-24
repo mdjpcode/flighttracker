@@ -96,24 +96,15 @@ export interface ConnectionAssessment {
   airportChange: boolean;
   scheduledLayoverMinutes: number;
   effectiveBufferMinutes: number;
-  minimumConnectionMinutes: number;
-  baseMctMinutes: number;
-  borderExtraMinutes: number;
-  securityExtraMinutes: number;
-  separateTicketExtraMinutes: number;
   terminalChange: boolean;
   fromTerminal: string;
   toTerminal: string;
   fromGate: string;
   toGate: string;
-  transferNote: string;
   isInternationalTransfer: boolean;
   schengenCrossing: SchengenCrossing;
-  securityRecheckRequired: boolean;
-  separateTickets: boolean;
   riskLevel: ConnectionRiskLevel;
   headline: string;
-  detail: string;
 }
 
 export interface Journey {
@@ -121,7 +112,6 @@ export interface Journey {
   travelerName: string;
   title: string;
   subtitle: string;
-  separateTickets?: boolean;
   legs: FlightLeg[];
 }
 

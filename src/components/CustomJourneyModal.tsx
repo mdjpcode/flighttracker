@@ -28,7 +28,7 @@ export default function CustomJourneyModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/80 p-4 backdrop-blur-sm sm:items-center"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/65 p-4 backdrop-blur-xs sm:items-center"
       role="dialog"
       aria-modal="true"
       aria-labelledby="custom-journey-title"
@@ -36,21 +36,21 @@ export default function CustomJourneyModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="my-4 w-full max-w-xl rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
+      <div className="my-4 w-full max-w-xl rounded-[28px] bg-md-surface-container-high p-6 shadow-2xl">
         <div className="mb-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Plane className="h-4 w-4 text-sky-400" />
-            <h2 id="custom-journey-title" className="text-base font-semibold text-white">
+          <div className="flex items-center gap-2.5">
+            <Plane className="h-5 w-5 text-md-primary" />
+            <h2 id="custom-journey-title" className="text-lg font-medium text-md-on-surface">
               Add a Trip
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-full p-2 text-md-on-surface-variant hover:bg-md-surface-container-highest hover:text-md-on-surface"
             aria-label="Close modal"
           >
-            <X className="h-4 w-4" />
+            <X className="h-5 w-5" />
           </button>
         </div>
 

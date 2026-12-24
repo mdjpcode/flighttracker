@@ -1,28 +1,28 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { Roboto, Roboto_Mono } from "next/font/google";
 import "./globals.css";
 
-const inter = Inter({
+const roboto = Roboto({
   subsets: ["latin"],
-  variable: "--font-inter",
+  variable: "--font-roboto",
   display: "swap",
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const robotoMono = Roboto_Mono({
   subsets: ["latin"],
-  variable: "--font-jetbrains-mono",
+  variable: "--font-roboto-mono",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "MAN ↔ PLQ — Family Flight & Transfer Tracker",
+  title: "MAN ↔ PLQ Flight Tracker",
   description:
-    "Track Manchester to Palanga journeys via Amsterdam or Copenhagen with live connection buffer alerts, transfer checklists, weather, and an optional 3D globe.",
+    "Track Manchester to Palanga journeys via Amsterdam or Copenhagen with a simple transfer buffer, inbound aircraft check, airport weather, and an optional 3D globe.",
   manifest: "/manifest.json",
 };
 
 export const viewport: Viewport = {
-  themeColor: "#040914",
+  themeColor: "#111318",
   width: "device-width",
   initialScale: 1,
 };
@@ -33,8 +33,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} dark`}>
-      <body className="bg-[#040914] font-sans text-slate-100 antialiased">
+    <html lang="en" className={`${roboto.variable} ${robotoMono.variable} dark`}>
+      <body className="bg-md-surface font-sans text-md-on-surface antialiased">
         {children}
       </body>
     </html>

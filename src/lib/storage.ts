@@ -242,7 +242,6 @@ export function sanitizeSavedJourneys(raw: unknown): Journey[] {
         typeof obj.subtitle === "string" && obj.subtitle.trim()
           ? obj.subtitle.trim()
           : routeCodes.join(" → "),
-      separateTickets: obj.separateTickets === true,
       legs,
     });
   }

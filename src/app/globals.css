@@ -1,8 +1,39 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+  --font-sans: var(--font-roboto), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-roboto-mono), ui-monospace, SFMono-Regular, monospace;
+
+  /* Material Design 3 (Dark) Tonal Color Roles */
+  --color-md-surface: #111318;
+  --color-md-surface-container-low: #191c20;
+  --color-md-surface-container: #1d2024;
+  --color-md-surface-container-high: #282a2f;
+  --color-md-surface-container-highest: #33353a;
+  --color-md-on-surface: #e2e2e9;
+  --color-md-on-surface-variant: #c4c6d0;
+  --color-md-outline: #8e9099;
+  --color-md-outline-variant: #44474f;
+
+  --color-md-primary: #abc7ff;
+  --color-md-on-primary: #0b305f;
+  --color-md-primary-container: #284777;
+  --color-md-on-primary-container: #d7e3ff;
+  --color-md-secondary-container: #3e4759;
+  --color-md-on-secondary-container: #dae2f9;
+
+  /* Semantic Transfer Buffer & Weather Tones (M3 Dark) */
+  --color-md-ok: #78dc9f;
+  --color-md-ok-container: #113824;
+  --color-md-on-ok-container: #b0f4c7;
+
+  --color-md-amber: #f6c25b;
+  --color-md-amber-container: #3e2d08;
+  --color-md-on-amber-container: #ffe29e;
+
+  --color-md-error: #ffb4ab;
+  --color-md-error-container: #5c191b;
+  --color-md-on-error-container: #ffdad6;
 }
 
 html,
@@ -10,8 +41,8 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100%;
-  background-color: #040914;
-  color: #f1f5f9;
+  background-color: #111318;
+  color: #e2e2e9;
 }
 
 /* Ensure Cesium canvas fills container cleanly when Globe view is open */

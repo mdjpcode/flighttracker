@@ -39,11 +39,9 @@ export default function JourneySetupForm({
   const [flight2, setFlight2] = useState(initialFlights[1]);
   const [showManual, setShowManual] = useState(false);
 
-  // Manual entry state (hidden by default so the landing view stays just two boxes)
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(
     initialPresetId
   );
-  const [separateTickets, setSeparateTickets] = useState(false);
   const [drafts, setDrafts] = useState<ManualLegDraft[]>(() => {
     const preset = ROUTE_PRESETS.find((p) => p.id === initialPresetId);
     if (preset) {
@@ -66,7 +64,9 @@ export default function JourneySetupForm({
       prev.map((d, idx) => ({
         ...d,
         flightNumber:
-          idx === 0 ? flight1.trim().toUpperCase() || d.flightNumber : flight2.trim().toUpperCase() || d.flightNumber,
+          idx === 0
+            ? flight1.trim().toUpperCase() || d.flightNumber
+            : flight2.trim().toUpperCase() || d.flightNumber,
       }))
     );
     setError(null);
@@ -124,7 +124,6 @@ export default function JourneySetupForm({
       travelerName: routeCodes.join(" → "),
       title: routeCodes.join(" → "),
       subtitle: legs.map((l) => l.flightNumber).join(" · "),
-      separateTickets,
       legs,
     });
   }
@@ -219,11 +218,11 @@ export default function JourneySetupForm({
   if (!showManual) {
     return (
       <form onSubmit={handleLookupSubmit} className="flex flex-col gap-4">
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3.5">
           <div>
             <label
               htmlFor="flight-1-input"
-              className="text-xs font-semibold tracking-wide text-slate-300 uppercase"
+              className="text-xs font-medium tracking-wide text-md-on-surface-variant"
             >
               Flight 1
             </label>
@@ -235,16 +234,16 @@ export default function JourneySetupForm({
               placeholder="e.g. KL1072 or SK540"
               autoComplete="off"
               autoCapitalize="characters"
-              className="mt-1.5 w-full rounded-2xl border border-slate-700 bg-slate-950 px-4 py-3.5 text-base font-semibold tracking-wide text-white uppercase placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+              className="mt-1.5 min-h-14 w-full rounded-2xl border border-md-outline bg-md-surface px-4 text-base font-medium tracking-wide text-md-on-surface uppercase placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-md-on-surface-variant/60 focus:border-md-primary focus:ring-1 focus:ring-md-primary focus:outline-none"
             />
           </div>
 
           <div>
             <label
               htmlFor="flight-2-input"
-              className="text-xs font-semibold tracking-wide text-slate-300 uppercase"
+              className="text-xs font-medium tracking-wide text-md-on-surface-variant"
             >
-              Flight 2 <span className="font-normal text-slate-500 normal-case">(optional)</span>
+              Flight 2 (optional)
             </label>
             <input
               id="flight-2-input"
@@ -254,29 +253,29 @@ export default function JourneySetupForm({
               placeholder="e.g. BT342 or SK1734"
               autoComplete="off"
               autoCapitalize="characters"
-              className="mt-1.5 w-full rounded-2xl border border-slate-700 bg-slate-950 px-4 py-3.5 text-base font-semibold tracking-wide text-white uppercase placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+              className="mt-1.5 min-h-14 w-full rounded-2xl border border-md-outline bg-md-surface px-4 text-base font-medium tracking-wide text-md-on-surface uppercase placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-md-on-surface-variant/60 focus:border-md-primary focus:ring-1 focus:ring-md-primary focus:outline-none"
             />
           </div>
         </div>
 
         {!flightsConfigured && (
-          <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <div className="flex items-start gap-2.5 rounded-2xl bg-md-amber-container px-3.5 py-2.5 text-xs text-md-on-amber-container">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
-              Live lookup needs <span className="font-mono font-semibold">AVIATIONSTACK_API_KEY</span>{" "}
-              or <span className="font-mono font-semibold">AIRLABS_API_KEY</span>. You can still
-              enter times manually below.
+              Live lookup needs <span className="font-mono font-medium">AVIATIONSTACK_API_KEY</span>{" "}
+              or <span className="font-mono font-medium">AIRLABS_API_KEY</span>. You can enter
+              times manually below.
             </span>
           </div>
         )}
 
         {error && (
-          <div className="flex flex-col gap-2 rounded-xl border border-rose-500/35 bg-rose-950/40 px-3.5 py-2.5 text-xs text-rose-200">
+          <div className="flex flex-col gap-2 rounded-2xl bg-md-error-container px-4 py-3 text-xs text-md-on-error-container">
             <p>{error}</p>
             <button
               type="button"
               onClick={openManualMode}
-              className="w-fit rounded-lg border border-sky-400/50 bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
+              className="w-fit rounded-full bg-md-surface px-3 py-1.5 text-xs font-medium text-md-primary transition hover:bg-md-surface-container-high"
             >
               Enter times manually instead
             </button>
@@ -288,7 +287,7 @@ export default function JourneySetupForm({
             <button
               type="button"
               onClick={onCancel}
-              className="rounded-2xl border border-slate-700 px-4 py-3.5 text-sm font-medium text-slate-300 hover:bg-slate-800"
+              className="min-h-12 rounded-full border border-md-outline-variant px-5 text-sm font-medium text-md-on-surface transition hover:bg-md-surface-container-highest"
             >
               Cancel
             </button>
@@ -296,7 +295,7 @@ export default function JourneySetupForm({
           <button
             type="submit"
             disabled={isSubmitting}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-sky-500 px-5 py-3.5 text-sm font-bold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
+            className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-md-primary px-6 text-sm font-medium text-md-on-primary transition hover:brightness-105 disabled:opacity-50"
           >
             {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
             Track Journey
@@ -306,7 +305,7 @@ export default function JourneySetupForm({
         <button
           type="button"
           onClick={openManualMode}
-          className="mx-auto text-xs font-medium text-slate-400 underline decoration-slate-700 underline-offset-4 transition hover:text-sky-300"
+          className="mx-auto py-1 text-xs font-medium text-md-primary transition hover:underline"
         >
           Enter flight times manually instead
         </button>
@@ -319,8 +318,8 @@ export default function JourneySetupForm({
   return (
     <form onSubmit={handleManualSubmit} className="flex flex-col gap-3.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-slate-200">
-          Enter flight times manually
+        <span className="text-sm font-medium text-md-on-surface">
+          Enter flight times
         </span>
         <button
           type="button"
@@ -328,65 +327,42 @@ export default function JourneySetupForm({
             setShowManual(false);
             setError(null);
           }}
-          className="text-xs font-medium text-sky-400 hover:text-sky-300"
+          className="text-xs font-medium text-md-primary hover:underline"
         >
-          ← Back to flight numbers
+          ← Flight numbers
         </button>
       </div>
 
-      {/* Route Presets */}
+      {/* M3 Filter Chips for Route */}
       <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
         {ROUTE_PRESETS.map((preset) => (
           <button
             key={preset.id}
             type="button"
             onClick={() => applyPreset(preset.id)}
-            className={`rounded-xl border px-2 py-1.5 text-left transition ${
+            className={`rounded-xl px-2.5 py-2 text-left transition ${
               preset.id === selectedPresetId
-                ? "border-sky-400/70 bg-sky-500/15 text-white"
-                : "border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700"
+                ? "bg-md-primary-container text-md-on-primary-container"
+                : "border border-md-outline-variant bg-md-surface text-md-on-surface-variant hover:bg-md-surface-container-high"
             }`}
           >
-            <span className="block text-[9px] font-semibold tracking-wider text-sky-400 uppercase">
+            <span className="block text-[10px] font-medium uppercase opacity-80">
               {preset.direction}
             </span>
-            <span className="block text-[11px] font-semibold whitespace-nowrap">
+            <span className="block text-[11px] font-medium whitespace-nowrap">
               {preset.label}
             </span>
           </button>
         ))}
       </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => applyPreset(isCustomRoute ? "man-ams-plq" : null)}
-          className="text-[11px] text-slate-400 underline decoration-slate-700 underline-offset-2 hover:text-sky-300"
-        >
-          {isCustomRoute ? "Use MAN ↔ PLQ route" : "Different airports?"}
-        </button>
-
-        <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[10px] font-semibold">
-          <button
-            type="button"
-            onClick={() => setSeparateTickets(false)}
-            className={`rounded px-2 py-1 ${
-              !separateTickets ? "bg-sky-500/20 text-sky-200" : "text-slate-400"
-            }`}
-          >
-            Single ticket
-          </button>
-          <button
-            type="button"
-            onClick={() => setSeparateTickets(true)}
-            className={`rounded px-2 py-1 ${
-              separateTickets ? "bg-amber-500/20 text-amber-200" : "text-slate-400"
-            }`}
-          >
-            Separate
-          </button>
-        </div>
-      </div>
+      <button
+        type="button"
+        onClick={() => applyPreset(isCustomRoute ? "man-ams-plq" : null)}
+        className="w-fit text-xs font-medium text-md-on-surface-variant underline decoration-md-outline-variant underline-offset-2 hover:text-md-primary"
+      >
+        {isCustomRoute ? "Use MAN ↔ PLQ route" : "Different airports?"}
+      </button>
 
       {drafts.map((draft, idx) => {
         const originTz = getShortTzName(
@@ -404,16 +380,16 @@ export default function JourneySetupForm({
         return (
           <div
             key={draft.id}
-            className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3"
+            className="rounded-[20px] bg-md-surface-container-high p-3.5"
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-300 uppercase">
+              <div className="flex items-center gap-2 text-xs font-medium text-md-on-surface">
+                <span className="rounded-full bg-md-secondary-container px-2.5 py-0.5 text-[10px] font-medium text-md-on-secondary-container">
                   Flight {idx + 1}
                 </span>
                 {!isCustomRoute && (
-                  <span className="inline-flex items-center gap-1 text-slate-300">
-                    {draft.originIata} <ArrowRight className="h-3 w-3 text-slate-500" />{" "}
+                  <span className="inline-flex items-center gap-1 text-md-on-surface-variant">
+                    {draft.originIata} <ArrowRight className="h-3 w-3" />{" "}
                     {draft.destinationIata}
                   </span>
                 )}
@@ -425,14 +401,14 @@ export default function JourneySetupForm({
                     setDrafts((prev) => prev.filter((_, i) => i !== idx))
                   }
                   aria-label={`Remove flight ${idx + 1}`}
-                  className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-rose-300"
+                  className="rounded-full p-1.5 text-md-on-surface-variant hover:bg-md-surface-container-highest hover:text-md-error"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Trash2 className="h-4 w-4" />
                 </button>
               )}
             </div>
 
-            <div className="mt-2.5 flex flex-col gap-2">
+            <div className="mt-2.5 flex flex-col gap-2.5">
               {isCustomRoute && (
                 <div className="grid grid-cols-2 gap-2">
                   <input
@@ -443,7 +419,7 @@ export default function JourneySetupForm({
                       updateDraft(idx, { originIata: e.target.value.toUpperCase() })
                     }
                     placeholder="From (e.g. MAN)"
-                    className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs uppercase text-white placeholder:normal-case placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                    className="rounded-xl border border-md-outline bg-md-surface px-3 py-2 text-xs uppercase text-md-on-surface placeholder:normal-case placeholder:text-md-on-surface-variant/60 focus:border-md-primary focus:outline-none"
                   />
                   <input
                     type="text"
@@ -453,7 +429,7 @@ export default function JourneySetupForm({
                       updateDraft(idx, { destinationIata: e.target.value.toUpperCase() })
                     }
                     placeholder="To (e.g. AMS)"
-                    className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs uppercase text-white placeholder:normal-case placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                    className="rounded-xl border border-md-outline bg-md-surface px-3 py-2 text-xs uppercase text-md-on-surface placeholder:normal-case placeholder:text-md-on-surface-variant/60 focus:border-md-primary focus:outline-none"
                   />
                 </div>
               )}
@@ -464,23 +440,25 @@ export default function JourneySetupForm({
                 onChange={(e) =>
                   updateDraft(idx, { flightNumber: e.target.value.toUpperCase() })
                 }
-                placeholder={idx === 0 ? "Flight number (e.g. KL1072)" : "Flight number (e.g. BT342)"}
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm uppercase text-white placeholder:normal-case placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                placeholder={
+                  idx === 0 ? "Flight number (e.g. KL1072)" : "Flight number (e.g. BT342)"
+                }
+                className="w-full rounded-xl border border-md-outline bg-md-surface px-3 py-2 text-sm uppercase text-md-on-surface placeholder:normal-case placeholder:text-md-on-surface-variant/60 focus:border-md-primary focus:outline-none"
               />
 
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <div>
-                  <label className="text-[10px] text-slate-400">
+                  <label className="text-[11px] text-md-on-surface-variant">
                     Departs {draft.originIata || "origin"} ({originTz})
                   </label>
-                  <div className="mt-0.5 grid grid-cols-[1.2fr_1fr] gap-1">
+                  <div className="mt-1 grid grid-cols-[1.2fr_1fr] gap-1.5">
                     <input
                       type="date"
                       value={draft.departureDate}
                       onChange={(e) =>
                         updateDraft(idx, { departureDate: e.target.value })
                       }
-                      className="min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white focus:border-sky-500 focus:outline-none [color-scheme:dark]"
+                      className="min-w-0 rounded-xl border border-md-outline bg-md-surface px-2.5 py-2 text-xs text-md-on-surface focus:border-md-primary focus:outline-none [color-scheme:dark]"
                     />
                     <input
                       type="time"
@@ -488,23 +466,23 @@ export default function JourneySetupForm({
                       onChange={(e) =>
                         updateDraft(idx, { departureTime: e.target.value })
                       }
-                      className="min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white focus:border-sky-500 focus:outline-none [color-scheme:dark]"
+                      className="min-w-0 rounded-xl border border-md-outline bg-md-surface px-2.5 py-2 text-xs text-md-on-surface focus:border-md-primary focus:outline-none [color-scheme:dark]"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="text-[10px] text-slate-400">
+                  <label className="text-[11px] text-md-on-surface-variant">
                     Arrives {draft.destinationIata || "dest"} ({destTz})
                   </label>
-                  <div className="mt-0.5 grid grid-cols-[1.2fr_1fr] gap-1">
+                  <div className="mt-1 grid grid-cols-[1.2fr_1fr] gap-1.5">
                     <input
                       type="date"
                       value={draft.arrivalDate}
                       onChange={(e) =>
                         updateDraft(idx, { arrivalDate: e.target.value })
                       }
-                      className="min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white focus:border-sky-500 focus:outline-none [color-scheme:dark]"
+                      className="min-w-0 rounded-xl border border-md-outline bg-md-surface px-2.5 py-2 text-xs text-md-on-surface focus:border-md-primary focus:outline-none [color-scheme:dark]"
                     />
                     <input
                       type="time"
@@ -512,7 +490,7 @@ export default function JourneySetupForm({
                       onChange={(e) =>
                         updateDraft(idx, { arrivalTime: e.target.value })
                       }
-                      className="min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white focus:border-sky-500 focus:outline-none [color-scheme:dark]"
+                      className="min-w-0 rounded-xl border border-md-outline bg-md-surface px-2.5 py-2 text-xs text-md-on-surface focus:border-md-primary focus:outline-none [color-scheme:dark]"
                     />
                   </div>
                 </div>
@@ -528,12 +506,12 @@ export default function JourneySetupForm({
                     return next;
                   })
                 }
-                className="inline-flex w-fit items-center gap-1 text-[10px] font-medium text-slate-400 hover:text-sky-300"
+                className="inline-flex w-fit items-center gap-1 text-[11px] font-medium text-md-on-surface-variant hover:text-md-primary"
               >
                 {termOpen ? (
-                  <ChevronUp className="h-3 w-3" />
+                  <ChevronUp className="h-3.5 w-3.5" />
                 ) : (
-                  <ChevronDown className="h-3 w-3" />
+                  <ChevronDown className="h-3.5 w-3.5" />
                 )}
                 Terminal & gate (optional)
               </button>
@@ -547,7 +525,7 @@ export default function JourneySetupForm({
                       updateDraft(idx, { departureTerminal: e.target.value })
                     }
                     placeholder="Dep terminal"
-                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white placeholder:text-slate-500"
+                    className="rounded-xl border border-md-outline bg-md-surface px-2.5 py-1.5 text-xs text-md-on-surface placeholder:text-md-on-surface-variant/60"
                   />
                   <input
                     type="text"
@@ -556,7 +534,7 @@ export default function JourneySetupForm({
                       updateDraft(idx, { departureGate: e.target.value })
                     }
                     placeholder="Dep gate"
-                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white placeholder:text-slate-500"
+                    className="rounded-xl border border-md-outline bg-md-surface px-2.5 py-1.5 text-xs text-md-on-surface placeholder:text-md-on-surface-variant/60"
                   />
                   <input
                     type="text"
@@ -565,7 +543,7 @@ export default function JourneySetupForm({
                       updateDraft(idx, { arrivalTerminal: e.target.value })
                     }
                     placeholder="Arr terminal"
-                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white placeholder:text-slate-500"
+                    className="rounded-xl border border-md-outline bg-md-surface px-2.5 py-1.5 text-xs text-md-on-surface placeholder:text-md-on-surface-variant/60"
                   />
                   <input
                     type="text"
@@ -574,7 +552,7 @@ export default function JourneySetupForm({
                       updateDraft(idx, { arrivalGate: e.target.value })
                     }
                     placeholder="Arr gate"
-                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white placeholder:text-slate-500"
+                    className="rounded-xl border border-md-outline bg-md-surface px-2.5 py-1.5 text-xs text-md-on-surface placeholder:text-md-on-surface-variant/60"
                   />
                 </div>
               )}
@@ -588,24 +566,28 @@ export default function JourneySetupForm({
         onClick={() =>
           setDrafts((prev) => [
             ...prev,
-            createEmptyLegDraft(prev[prev.length - 1]?.destinationIata ?? "", "", String(Date.now())),
+            createEmptyLegDraft(
+              prev[prev.length - 1]?.destinationIata ?? "",
+              "",
+              String(Date.now())
+            ),
           ])
         }
-        className="inline-flex w-fit items-center gap-1 rounded-lg border border-dashed border-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:border-sky-500/50"
+        className="inline-flex w-fit items-center gap-1.5 rounded-full border border-md-outline-variant px-3.5 py-1.5 text-xs font-medium text-md-on-surface transition hover:bg-md-surface-container-highest"
       >
-        <Plus className="h-3 w-3 text-sky-400" />
+        <Plus className="h-3.5 w-3.5 text-md-primary" />
         Add another flight
       </button>
 
       {error && (
-        <p className="rounded-xl border border-rose-500/35 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
+        <p className="rounded-2xl bg-md-error-container px-4 py-2.5 text-xs text-md-on-error-container">
           {error}
         </p>
       )}
 
       <button
         type="submit"
-        className="w-full rounded-2xl bg-sky-500 px-5 py-3 text-sm font-bold text-slate-950 transition hover:bg-sky-400"
+        className="min-h-12 w-full rounded-full bg-md-primary px-6 text-sm font-medium text-md-on-primary transition hover:brightness-105"
       >
         Start Tracking
       </button>

@@ -1,9 +1,9 @@
 {
   "name": "MAN ↔ PLQ Flight Tracker",
   "short_name": "MAN↔PLQ",
-  "description": "Track Manchester ↔ Palanga trips via Amsterdam or Copenhagen with connection checks and transfer guides",
+  "description": "Track Manchester ↔ Palanga trips via Amsterdam or Copenhagen with transfer buffer status and airport weather",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#040914",
-  "theme_color": "#040914"
+  "background_color": "#111318",
+  "theme_color": "#111318"
 }

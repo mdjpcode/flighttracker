@@ -16,7 +16,6 @@ import {
   Plus,
   RefreshCw,
   Share2,
-  ShieldAlert,
   Trash2,
   XCircle,
 } from "lucide-react";
@@ -34,8 +33,6 @@ import type {
 } from "@/lib/types";
 import AircraftDetailsCard from "./AircraftDetailsCard";
 import JourneySetupForm from "./JourneySetupForm";
-import KlaipedaWindCard from "./KlaipedaWindCard";
-import TransferGuideCard from "./TransferGuideCard";
 import WeatherStrip from "./WeatherStrip";
 
 interface JourneyPanelProps {
@@ -46,11 +43,9 @@ interface JourneyPanelProps {
   onDeleteJourney: (journeyId: string) => void;
   onShareJourney: () => void;
   shareCopied?: boolean;
-  onToggleSeparateTickets: (journeyId: string, separateTickets: boolean) => void;
   onRefreshJourney: () => void;
   isRefreshing: boolean;
   legs: ComputedLeg[];
-  connections: ConnectionAssessment[];
   worstRisk: ConnectionAssessment | null;
   activeLegId: string;
   onSelectLeg: (legId: string) => void;
@@ -64,52 +59,24 @@ interface JourneyPanelProps {
   inboundLoadingLegIds: Set<string>;
   enrichmentByLegId: Record<string, AircraftEnrichment | null>;
   enrichmentLoadingLegId: string | null;
-  checkedStepsByConnection: Record<string, string[]>;
-  onToggleChecklistStep: (connectionKey: string, stepId: string) => void;
 }
 
-const RISK_STYLES: Record<
-  ConnectionRiskLevel,
-  { border: string; bar: string; text: string }
-> = {
-  safe: {
-    border: "border-emerald-500/35 bg-emerald-950/25",
-    bar: "bg-emerald-400",
-    text: "text-emerald-300",
-  },
-  tight: {
-    border: "border-amber-500/40 bg-amber-950/25",
-    bar: "bg-amber-400",
-    text: "text-amber-300",
-  },
-  at_risk: {
-    border: "border-orange-500/45 bg-orange-950/30",
-    bar: "bg-orange-400",
-    text: "text-orange-300",
-  },
-  missed: {
-    border: "border-rose-500/45 bg-rose-950/30",
-    bar: "bg-rose-500",
-    text: "text-rose-300",
-  },
-  cancelled: {
-    border: "border-rose-500/50 bg-rose-950/35",
-    bar: "bg-rose-500",
-    text: "text-rose-200",
-  },
+const BUFFER_CARD_STYLE: Record<ConnectionRiskLevel, string> = {
+  safe: "bg-md-ok-container text-md-on-ok-container",
+  tight: "bg-md-amber-container text-md-on-amber-container",
+  at_risk: "bg-md-error-container text-md-on-error-container",
+  missed: "bg-md-error-container text-md-on-error-container",
+  cancelled: "bg-md-error-container text-md-on-error-container",
 };
 
-function RiskIcon({ level }: { level: ConnectionRiskLevel }) {
+function BufferIcon({ level }: { level: ConnectionRiskLevel }) {
   if (level === "safe") {
-    return <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />;
+    return <CheckCircle2 className="h-10 w-10 shrink-0 text-md-ok" />;
   }
   if (level === "tight") {
-    return <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400" />;
+    return <AlertTriangle className="h-10 w-10 shrink-0 text-md-amber" />;
   }
-  if (level === "at_risk") {
-    return <ShieldAlert className="h-5 w-5 shrink-0 text-orange-400" />;
-  }
-  return <XCircle className="h-5 w-5 shrink-0 text-rose-400" />;
+  return <XCircle className="h-10 w-10 shrink-0 text-md-error" />;
 }
 
 function InboundAircraftStrip({
@@ -121,8 +88,8 @@ function InboundAircraftStrip({
 }) {
   if (loading && !status) {
     return (
-      <div className="mt-3 flex items-center gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs text-slate-400">
-        <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
+      <div className="mt-3 flex items-center gap-2 rounded-2xl bg-md-surface-container-high px-3.5 py-2.5 text-xs text-md-on-surface-variant">
+        <Loader2 className="h-3.5 w-3.5 animate-spin text-md-primary" />
         <span>Checking if the plane has arrived…</span>
       </div>
     );
@@ -132,47 +99,41 @@ function InboundAircraftStrip({
 
   const styleMap: Record<
     InboundAircraftStatus["state"],
-    { box: string; icon: React.ReactNode; heading: string }
+    { box: string; icon: React.ReactNode }
   > = {
     at_origin: {
-      box: "border-emerald-500/35 bg-emerald-950/25",
-      icon: <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />,
-      heading: "text-emerald-300",
+      box: "bg-md-ok-container/75 text-md-on-ok-container",
+      icon: <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-md-ok" />,
     },
     approaching: {
-      box: "border-sky-500/35 bg-sky-950/25",
-      icon: <PlaneLanding className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />,
-      heading: "text-sky-200",
+      box: "bg-md-primary-container/75 text-md-on-primary-container",
+      icon: <PlaneLanding className="mt-0.5 h-4 w-4 shrink-0 text-md-primary" />,
     },
     elsewhere: {
-      box: "border-amber-500/40 bg-amber-950/25",
-      icon: <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />,
-      heading: "text-amber-300",
+      box: "bg-md-amber-container/80 text-md-on-amber-container",
+      icon: <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-md-amber" />,
     },
     unavailable: {
-      box: "border-slate-800/90 bg-slate-950/55",
-      icon: <PlaneLanding className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />,
-      heading: "text-slate-300",
+      box: "bg-md-surface-container-high text-md-on-surface-variant",
+      icon: <PlaneLanding className="mt-0.5 h-4 w-4 shrink-0 opacity-70" />,
     },
   };
 
   const s = styleMap[status.state];
 
   return (
-    <div className={`mt-3 flex items-start gap-2.5 rounded-xl border px-3 py-2.5 ${s.box}`}>
+    <div className={`mt-3 flex items-start gap-2.5 rounded-2xl px-3.5 py-2.5 ${s.box}`}>
       {s.icon}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <span className={`text-xs font-semibold ${s.heading}`}>
-            {status.headline}
-          </span>
+          <span className="text-xs font-medium">{status.headline}</span>
           {status.source && (
-            <span className="text-[10px] font-medium text-slate-500">
+            <span className="text-[10px] opacity-75">
               via {status.source === "adsb.lol" ? "ADSB.lol" : "AirLabs"}
             </span>
           )}
         </div>
-        <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
+        <p className="mt-0.5 text-[11px] leading-snug opacity-85">
           {status.detail}
         </p>
       </div>
@@ -245,11 +206,9 @@ function formatLiveSource(source?: LivePositionSource): string {
 
 function RouteStrip({
   legs,
-  connections,
   onOpenGlobe,
 }: {
   legs: ComputedLeg[];
-  connections: ConnectionAssessment[];
   onOpenGlobe: () => void;
 }) {
   if (legs.length === 0) return null;
@@ -257,7 +216,6 @@ function RouteStrip({
   const nodes: Array<{
     code: string;
     city: string;
-    sublabel?: string;
     isHub: boolean;
     legAfter?: ComputedLeg;
     isGroundTransfer?: boolean;
@@ -282,13 +240,11 @@ function RouteStrip({
       });
     }
 
-    const conn = connections[i];
     const nextLeg = legs[i + 1];
     const hasAirportGap = Boolean(nextLeg && nextLeg.originIata !== leg.destinationIata);
     nodes.push({
       code: leg.destinationIata,
       city: dest?.city ?? leg.destinationIata,
-      sublabel: conn ? `${formatMinutesCompact(conn.effectiveBufferMinutes)}` : undefined,
       isHub: i < legs.length - 1,
       legAfter: hasAirportGap ? undefined : nextLeg,
       isGroundTransfer: hasAirportGap,
@@ -296,7 +252,7 @@ function RouteStrip({
   });
 
   return (
-    <div className="rounded-2xl border border-slate-800/90 bg-slate-950/75 px-4 py-3.5 shadow-lg">
+    <div className="rounded-[24px] bg-md-surface-container px-4 py-3.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-1 items-center">
           {nodes.map((node, idx) => {
@@ -312,40 +268,35 @@ function RouteStrip({
               >
                 <div className="flex shrink-0 flex-col items-center">
                   <div
-                    className={`flex h-7 w-7 items-center justify-center rounded-full border text-[10px] font-bold ${
+                    className={`flex h-8 w-8 items-center justify-center rounded-full text-[10px] font-bold ${
                       node.isHub
-                        ? "border-sky-400/60 bg-sky-500/20 text-sky-200"
-                        : "border-slate-700 bg-slate-900 text-white"
+                        ? "bg-md-primary-container text-md-on-primary-container"
+                        : "bg-md-surface-container-highest text-md-on-surface"
                     }`}
                   >
                     {node.code}
                   </div>
-                  <span className="mt-1 text-[10px] font-medium text-slate-400">
+                  <span className="mt-1 text-[10px] text-md-on-surface-variant">
                     {node.city}
                   </span>
-                  {node.sublabel && (
-                    <span className="text-[9px] font-semibold text-sky-300 tabular-nums">
-                      {node.sublabel} stop
-                    </span>
-                  )}
                 </div>
 
                 {idx < nodes.length - 1 && (
                   <div
-                    className={`relative mx-2 mb-5 h-1 flex-1 rounded-full ${
+                    className={`relative mx-2 mb-4 h-1 flex-1 rounded-full ${
                       node.isGroundTransfer
-                        ? "border-t-2 border-dashed border-amber-500/50 bg-transparent"
-                        : "bg-slate-800"
+                        ? "border-t-2 border-dashed border-md-amber/60 bg-transparent"
+                        : "bg-md-surface-container-highest"
                     }`}
                   >
                     {!node.isGroundTransfer && (
                       <div
                         className={`h-full rounded-full ${
                           isCompleted
-                            ? "bg-emerald-400"
+                            ? "bg-md-ok"
                             : isActiveFlight
-                              ? "bg-gradient-to-r from-sky-500 to-cyan-300"
-                              : "bg-slate-700"
+                              ? "bg-md-primary"
+                              : "bg-md-outline-variant"
                         }`}
                         style={{
                           width: `${isCompleted ? 100 : isActiveFlight ? Math.max(8, progress) : 0}%`,
@@ -354,7 +305,7 @@ function RouteStrip({
                     )}
                     {isActiveFlight && (
                       <Plane
-                        className="absolute top-1/2 h-3.5 w-3.5 -translate-y-1/2 rotate-45 text-cyan-200 drop-shadow"
+                        className="absolute top-1/2 h-3.5 w-3.5 -translate-y-1/2 rotate-45 text-md-primary"
                         style={{
                           left: `calc(${Math.max(6, Math.min(94, progress))}% - 7px)`,
                         }}
@@ -370,9 +321,9 @@ function RouteStrip({
         <button
           type="button"
           onClick={onOpenGlobe}
-          className="ml-2 inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-sky-500/50 hover:text-white"
+          className="ml-2 inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-md-secondary-container px-3.5 text-xs font-medium text-md-on-secondary-container transition hover:brightness-110"
         >
-          <Globe className="h-3.5 w-3.5 text-sky-400" />
+          <Globe className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">3D Globe</span>
         </button>
       </div>
@@ -388,11 +339,9 @@ export default function JourneyPanel({
   onDeleteJourney,
   onShareJourney,
   shareCopied = false,
-  onToggleSeparateTickets,
   onRefreshJourney,
   isRefreshing,
   legs,
-  connections,
   worstRisk,
   activeLegId,
   onSelectLeg,
@@ -406,8 +355,6 @@ export default function JourneyPanel({
   inboundLoadingLegIds,
   enrichmentByLegId,
   enrichmentLoadingLegId,
-  checkedStepsByConnection,
-  onToggleChecklistStep,
 }: JourneyPanelProps) {
   const [expandedAircraftLegIds, setExpandedAircraftLegIds] = useState<Set<string>>(
     () => new Set()
@@ -428,15 +375,15 @@ export default function JourneyPanel({
   if (!currentJourney) {
     return (
       <div className="mx-auto max-w-md py-6 sm:py-12">
-        <div className="rounded-3xl border border-slate-800/90 bg-slate-950/75 p-6 shadow-xl sm:p-7">
-          <div className="mb-5 text-center">
-            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-500/15 text-sky-400">
-              <Plane className="h-5 w-5" />
+        <div className="rounded-[28px] bg-md-surface-container p-6 sm:p-7">
+          <div className="mb-6 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-md-primary-container text-md-on-primary-container">
+              <Plane className="h-6 w-6" />
             </div>
-            <h2 className="mt-3 text-xl font-semibold tracking-tight text-white">
+            <h2 className="mt-3.5 text-2xl font-medium tracking-tight text-md-on-surface">
               Track your journey
             </h2>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-md-on-surface-variant">
               Manchester ↔ Palanga via Amsterdam or Copenhagen
             </p>
           </div>
@@ -452,21 +399,15 @@ export default function JourneyPanel({
     );
   }
 
-  const palangaWeather =
-    weatherList.find((w) => w.iata === "PLQ" || w.icao === "EYPA") ?? null;
-  const otherWeather = weatherList.filter(
-    (w) => w.iata !== "PLQ" && w.icao !== "EYPA"
-  );
-
   return (
     <div className="flex flex-col gap-4">
-      {/* Journey Header & Actions */}
+      {/* Journey Header & M3 Pill Actions */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="truncate text-lg font-semibold tracking-tight text-white">
+          <h2 className="truncate text-xl font-medium tracking-tight text-md-on-surface">
             {currentJourney.title}
           </h2>
-          <p className="text-xs font-medium tracking-wide text-sky-400">
+          <p className="text-xs font-medium text-md-primary">
             {currentJourney.subtitle}
           </p>
         </div>
@@ -475,11 +416,11 @@ export default function JourneyPanel({
           <button
             type="button"
             onClick={onShareJourney}
-            title="Copy shareable link to send flight details"
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+            title="Copy shareable link"
+            className={`inline-flex min-h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition ${
               shareCopied
-                ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
-                : "border-sky-500/45 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25"
+                ? "bg-md-ok-container text-md-on-ok-container"
+                : "bg-md-primary-container text-md-on-primary-container hover:brightness-110"
             }`}
           >
             {shareCopied ? (
@@ -499,14 +440,14 @@ export default function JourneyPanel({
             type="button"
             onClick={onRefreshJourney}
             disabled={isRefreshing}
-            title="Refresh flights, inbound plane, and wind"
+            title="Refresh live flight status"
             aria-label="Refresh flights"
-            className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/90 p-2 text-slate-200 transition hover:border-sky-500/50 hover:text-white disabled:opacity-50"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-md-surface-container-high text-md-on-surface transition hover:bg-md-surface-container-highest disabled:opacity-50"
           >
             {isRefreshing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
+              <Loader2 className="h-4 w-4 animate-spin text-md-primary" />
             ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw className="h-4 w-4" />
             )}
           </button>
           <button
@@ -514,18 +455,18 @@ export default function JourneyPanel({
             onClick={() => onDeleteJourney(currentJourney.id)}
             title="Remove this trip"
             aria-label="Remove this trip"
-            className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/90 p-2 text-slate-400 transition hover:border-rose-500/50 hover:text-rose-300"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-md-surface-container-high text-md-on-surface-variant transition hover:bg-md-error-container hover:text-md-on-error-container"
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <Trash2 className="h-4 w-4" />
           </button>
           <button
             type="button"
             id="btn-new-journey"
             onClick={() => onOpenAddModal(null)}
-            className="inline-flex items-center gap-1 rounded-xl bg-sky-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-sky-400"
+            className="inline-flex min-h-10 items-center gap-1 rounded-full bg-md-primary px-3.5 text-xs font-medium text-md-on-primary transition hover:brightness-105"
           >
-            <Plus className="h-3.5 w-3.5" />
-            New
+            <Plus className="h-4 w-4" />
+            <span>New</span>
           </button>
         </div>
       </div>
@@ -540,10 +481,10 @@ export default function JourneyPanel({
                 key={journey.id}
                 type="button"
                 onClick={() => onSelectJourney(journey.id)}
-                className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
                   active
-                    ? "border-sky-400/60 bg-sky-500/20 text-sky-100"
-                    : "border-slate-800 bg-slate-900/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                    ? "bg-md-primary-container text-md-on-primary-container"
+                    : "bg-md-surface-container text-md-on-surface-variant hover:bg-md-surface-container-high"
                 }`}
               >
                 {journey.title}
@@ -553,117 +494,41 @@ export default function JourneyPanel({
         </div>
       )}
 
-      {/* Hero Connection Verdict Card */}
+      {/* Hero Transfer Buffer Card (simple number: <45 red, 45-114 amber, >=115 green) */}
       {worstRisk && (
-        <div
-          className={`rounded-2xl border p-4 shadow-lg transition sm:p-5 ${
-            RISK_STYLES[worstRisk.riskLevel].border
+        <section
+          className={`rounded-[28px] px-6 py-5 sm:py-6 ${
+            BUFFER_CARD_STYLE[worstRisk.riskLevel]
           }`}
         >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <RiskIcon level={worstRisk.riskLevel} />
-                <span
-                  className={`text-sm font-bold tracking-wide uppercase sm:text-base ${
-                    RISK_STYLES[worstRisk.riskLevel].text
-                  }`}
-                >
-                  {worstRisk.headline}
-                </span>
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-slate-200 sm:text-sm">
-                {worstRisk.detail}
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-xs font-medium tracking-wider uppercase opacity-80">
+                Transfer buffer · {worstRisk.airportIata}
+              </p>
+              <p className="mt-1 text-5xl font-bold tracking-tight tabular-nums sm:text-6xl">
+                {worstRisk.headline}
               </p>
             </div>
-
-            <div className="shrink-0 rounded-xl border border-slate-800/80 bg-slate-950/75 p-1">
-              <div className="grid grid-cols-2 gap-1 text-[11px] font-semibold">
-                <button
-                  type="button"
-                  onClick={() => onToggleSeparateTickets(currentJourney.id, false)}
-                  className={`rounded-lg px-2.5 py-1 transition ${
-                    !currentJourney.separateTickets
-                      ? "bg-sky-500/20 text-sky-200"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  Single ticket
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleSeparateTickets(currentJourney.id, true)}
-                  className={`rounded-lg px-2.5 py-1 transition ${
-                    currentJourney.separateTickets
-                      ? "bg-amber-500/20 text-amber-200"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  Separate
-                </button>
-              </div>
-            </div>
+            <BufferIcon level={worstRisk.riskLevel} />
           </div>
-
-          <div className="mt-3.5">
-            <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-[11px] font-medium text-slate-300 tabular-nums">
-              <span>
-                Available:{" "}
-                <strong>{formatMinutesCompact(worstRisk.effectiveBufferMinutes)}</strong>
-              </span>
-              <span>
-                Recommended min:{" "}
-                <strong>{formatMinutesCompact(worstRisk.minimumConnectionMinutes)}</strong>
-                <span className="ml-1.5 text-slate-400">
-                  ({worstRisk.baseMctMinutes}m base
-                  {worstRisk.borderExtraMinutes > 0
-                    ? ` + ${worstRisk.borderExtraMinutes}m border`
-                    : ""}
-                  {worstRisk.securityExtraMinutes > 0
-                    ? ` + ${worstRisk.securityExtraMinutes}m security`
-                    : ""}
-                  {worstRisk.separateTicketExtraMinutes > 0
-                    ? ` + ${worstRisk.separateTicketExtraMinutes}m bags/re-check`
-                    : ""}
-                  )
-                </span>
-              </span>
-            </div>
-            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-950/90">
-              <div
-                className={`h-full rounded-full transition-all duration-300 ${
-                  RISK_STYLES[worstRisk.riskLevel].bar
-                }`}
-                style={{
-                  width: `${Math.min(
-                    100,
-                    Math.max(
-                      6,
-                      Math.round(
-                        (Math.max(0, worstRisk.effectiveBufferMinutes) /
-                          Math.max(1, worstRisk.minimumConnectionMinutes * 1.4)) *
-                          100
-                      )
-                    )
-                  )}%`,
-                }}
-              />
-            </div>
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-current/15 pt-3 text-xs font-medium tabular-nums">
+            <span className="opacity-80">Arr gate</span>
+            <span className="text-sm font-bold">{worstRisk.fromGate || "TBD"}</span>
+            <ArrowRight className="h-3.5 w-3.5 opacity-60" />
+            <span className="opacity-80">Dep gate</span>
+            <span className="text-sm font-bold">{worstRisk.toGate || "TBD"}</span>
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Prominent Klaipėda / Palanga Wind Card (always featured!) */}
-      {palangaWeather && <KlaipedaWindCard weather={palangaWeather} />}
+      {/* Compact Route Strip */}
+      <RouteStrip legs={legs} onOpenGlobe={onOpenGlobe} />
 
-      {/* Lightweight Route Strip + Optional 3D Globe Launch */}
-      <RouteStrip legs={legs} connections={connections} onOpenGlobe={onOpenGlobe} />
-
-      {/* Multi-Leg Flight Cards + Transfer Guide Between Legs */}
+      {/* Multi-Leg Flight Cards */}
       <div className="flex flex-col gap-3">
         {legs.map((leg, idx) => {
           const isActive = leg.id === activeLegId;
-          const connection = connections[idx];
           const originAirport = resolveAirport(leg.originIata, leg);
           const destAirport = resolveAirport(leg.destinationIata, leg);
           const dep = formatAirportTime(
@@ -682,190 +547,174 @@ export default function JourneyPanel({
             leg.status === "scheduled" ||
             leg.status === "boarding" ||
             leg.status === "delayed";
-          const connectionKey = connection
-            ? `${currentJourney.id}:${connection.fromLegId}->${connection.toLegId}`
-            : "";
 
           return (
-            <div key={leg.id} className="flex flex-col gap-3">
-              <div
-                onClick={() => onSelectLeg(leg.id)}
-                className={`cursor-pointer rounded-2xl border p-4 shadow-md transition ${
-                  isActive
-                    ? "border-sky-500/50 bg-slate-900/85"
-                    : "border-slate-800/90 bg-slate-950/75 hover:border-slate-700"
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-slate-300 uppercase">
-                      Flight {idx + 1}
-                    </span>
-                    <span className="text-sm font-bold text-white">
-                      {leg.flightNumber}
-                    </span>
-                    <span className="text-xs text-slate-400">{leg.airline}</span>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    {leg.status === "in_flight" && (
-                      <span className="rounded-md bg-sky-500/20 px-2 py-0.5 text-[11px] font-semibold text-sky-300">
-                        In flight
-                      </span>
-                    )}
-                    {leg.status === "boarding" && (
-                      <span className="rounded-md bg-cyan-500/20 px-2 py-0.5 text-[11px] font-semibold text-cyan-200">
-                        Boarding
-                      </span>
-                    )}
-                    {leg.status === "landed" && (
-                      <span className="rounded-md bg-slate-700/70 px-2 py-0.5 text-[11px] font-semibold text-slate-200">
-                        Landed
-                      </span>
-                    )}
-                    {leg.status === "cancelled" && (
-                      <span className="rounded-md bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-300">
-                        Cancelled
-                      </span>
-                    )}
-                    {leg.effectiveDelayMinutes > 0 ? (
-                      <span className="rounded-md bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300 tabular-nums">
-                        +{leg.effectiveDelayMinutes}m late
-                      </span>
-                    ) : leg.status !== "cancelled" ? (
-                      <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
-                        On time
-                      </span>
-                    ) : null}
-                  </div>
+            <div
+              key={leg.id}
+              onClick={() => onSelectLeg(leg.id)}
+              className={`cursor-pointer rounded-[24px] p-4 transition sm:p-5 ${
+                isActive
+                  ? "bg-md-surface-container-high ring-1 ring-md-primary/40"
+                  : "bg-md-surface-container hover:bg-md-surface-container-high"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-md-secondary-container px-2.5 py-0.5 text-[10px] font-medium text-md-on-secondary-container">
+                    Flight {idx + 1}
+                  </span>
+                  <span className="text-sm font-bold text-md-on-surface">
+                    {leg.flightNumber}
+                  </span>
+                  <span className="text-xs text-md-on-surface-variant">
+                    {leg.airline}
+                  </span>
                 </div>
 
-                {/* Big Scannable Local Times */}
-                <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-center gap-3 tabular-nums">
-                  <div>
-                    <div className="text-xs font-medium text-slate-400">
-                      {originAirport?.city ?? leg.originIata} ({leg.originIata})
-                    </div>
-                    <div className="mt-0.5 text-xl font-bold text-white sm:text-2xl">
-                      {dep.time}
-                      <span className="ml-1 text-[11px] font-normal text-slate-400">
-                        {dep.tzLabel}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-400">
-                      {dep.date} · {leg.departureTerminal} · Gate {leg.departureGate}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col items-center gap-0.5 text-slate-500">
-                    <span className="text-[10px] font-medium tabular-nums">
-                      {formatMinutesCompact(leg.durationMinutes)}
+                <div className="flex items-center gap-1.5">
+                  {leg.status === "in_flight" && (
+                    <span className="rounded-full bg-md-primary-container px-2.5 py-0.5 text-[11px] font-medium text-md-on-primary-container">
+                      In flight
                     </span>
-                    <ArrowRight className="h-4 w-4 text-sky-400" />
-                  </div>
-
-                  <div className="text-right">
-                    <div className="text-xs font-medium text-slate-400">
-                      {destAirport?.city ?? leg.destinationIata} ({leg.destinationIata})
-                    </div>
-                    <div className="mt-0.5 text-xl font-bold text-white sm:text-2xl">
-                      {arr.time}
-                      <span className="ml-1 text-[11px] font-normal text-slate-400">
-                        {arr.tzLabel}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-400">
-                      {arr.date} · {leg.arrivalTerminal} · Gate {leg.arrivalGate}
-                    </div>
-                  </div>
+                  )}
+                  {leg.status === "boarding" && (
+                    <span className="rounded-full bg-md-primary-container px-2.5 py-0.5 text-[11px] font-medium text-md-on-primary-container">
+                      Boarding
+                    </span>
+                  )}
+                  {leg.status === "landed" && (
+                    <span className="rounded-full bg-md-surface-container-highest px-2.5 py-0.5 text-[11px] font-medium text-md-on-surface">
+                      Landed
+                    </span>
+                  )}
+                  {leg.status === "cancelled" && (
+                    <span className="rounded-full bg-md-error-container px-2.5 py-0.5 text-[11px] font-medium text-md-on-error-container">
+                      Cancelled
+                    </span>
+                  )}
+                  {leg.effectiveDelayMinutes > 0 ? (
+                    <span className="rounded-full bg-md-amber-container px-2.5 py-0.5 text-[11px] font-medium text-md-on-amber-container tabular-nums">
+                      +{leg.effectiveDelayMinutes}m late
+                    </span>
+                  ) : leg.status !== "cancelled" ? (
+                    <span className="rounded-full bg-md-ok-container px-2.5 py-0.5 text-[11px] font-medium text-md-on-ok-container">
+                      On time
+                    </span>
+                  ) : null}
                 </div>
-
-                {/* Critical Pre-Departure Check: Has the incoming aircraft arrived? */}
-                {showInboundCheck && (
-                  <InboundAircraftStrip
-                    status={inboundByLegId[leg.id]}
-                    loading={inboundLoadingLegIds.has(leg.id)}
-                  />
-                )}
-
-                {/* In-Flight Progress Bar */}
-                {leg.status === "in_flight" && (
-                  <div className="mt-3.5">
-                    <div className="relative h-2 w-full rounded-full bg-slate-800">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-300"
-                        style={{ width: `${Math.round(leg.progress * 100)}%` }}
-                      />
-                    </div>
-                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
-                      <span
-                        className={
-                          leg.livePosition ? "font-medium text-emerald-300" : ""
-                        }
-                      >
-                        {formatLiveSource(leg.livePosition?.source)}
-                      </span>
-                      <span>
-                        {Math.round(leg.progress * 100)}% ·{" "}
-                        {formatMinutesCompact(leg.durationMinutes * (1 - leg.progress))}{" "}
-                        left
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/70 pt-2.5 text-[11px] text-slate-400">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectLeg(leg.id);
-                      toggleAircraftDetails(leg.id);
-                    }}
-                    className="inline-flex items-center gap-1.5 font-medium text-slate-300 transition hover:text-sky-300"
-                  >
-                    <Camera className="h-3.5 w-3.5 text-sky-400" />
-                    <span>Aircraft & photo</span>
-                    {isAircraftOpen ? (
-                      <ChevronUp className="h-3 w-3" />
-                    ) : (
-                      <ChevronDown className="h-3 w-3" />
-                    )}
-                  </button>
-                  <div className="flex items-center gap-2">
-                    <span className="truncate">{leg.aircraft}</span>
-                    {updatedAgo && <span>· Updated {updatedAgo}</span>}
-                  </div>
-                </div>
-
-                {isAircraftOpen && (
-                  <div className="mt-2.5" onClick={(e) => e.stopPropagation()}>
-                    <AircraftDetailsCard
-                      enrichment={enrichment}
-                      loading={enrichmentLoading}
-                      aircraftFallback={leg.aircraft}
-                      registrationFallback={leg.registration}
-                    />
-                  </div>
-                )}
               </div>
 
-              {connection && (
-                <TransferGuideCard
-                  connection={connection}
-                  checkedStepIds={checkedStepsByConnection[connectionKey] ?? []}
-                  onToggleStep={(stepId) => onToggleChecklistStep(connectionKey, stepId)}
+              {/* Airport-Local Times */}
+              <div className="mt-3.5 grid grid-cols-[1fr_auto_1fr] items-center gap-3 tabular-nums">
+                <div>
+                  <div className="text-xs text-md-on-surface-variant">
+                    {originAirport?.city ?? leg.originIata} ({leg.originIata})
+                  </div>
+                  <div className="mt-0.5 text-2xl font-bold text-md-on-surface">
+                    {dep.time}
+                    <span className="ml-1 text-[11px] font-normal text-md-on-surface-variant">
+                      {dep.tzLabel}
+                    </span>
+                  </div>
+                  <div className="text-xs text-md-on-surface-variant">
+                    {dep.date} · {leg.departureTerminal} · Gate {leg.departureGate}
+                  </div>
+                </div>
+
+                <div className="flex flex-col items-center gap-0.5 text-md-on-surface-variant">
+                  <span className="text-[11px] tabular-nums">
+                    {formatMinutesCompact(leg.durationMinutes)}
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-md-primary" />
+                </div>
+
+                <div className="text-right">
+                  <div className="text-xs text-md-on-surface-variant">
+                    {destAirport?.city ?? leg.destinationIata} ({leg.destinationIata})
+                  </div>
+                  <div className="mt-0.5 text-2xl font-bold text-md-on-surface">
+                    {arr.time}
+                    <span className="ml-1 text-[11px] font-normal text-md-on-surface-variant">
+                      {arr.tzLabel}
+                    </span>
+                  </div>
+                  <div className="text-xs text-md-on-surface-variant">
+                    {arr.date} · {leg.arrivalTerminal} · Gate {leg.arrivalGate}
+                  </div>
+                </div>
+              </div>
+
+              {/* Pre-Departure Inbound Aircraft Check */}
+              {showInboundCheck && (
+                <InboundAircraftStrip
+                  status={inboundByLegId[leg.id]}
+                  loading={inboundLoadingLegIds.has(leg.id)}
                 />
+              )}
+
+              {/* In-Flight Progress */}
+              {leg.status === "in_flight" && (
+                <div className="mt-3.5">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-md-surface-container-highest">
+                    <div
+                      className="h-full rounded-full bg-md-primary"
+                      style={{ width: `${Math.round(leg.progress * 100)}%` }}
+                    />
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-[11px] text-md-on-surface-variant tabular-nums">
+                    <span className={leg.livePosition ? "font-medium text-md-ok" : ""}>
+                      {formatLiveSource(leg.livePosition?.source)}
+                    </span>
+                    <span>
+                      {Math.round(leg.progress * 100)}% ·{" "}
+                      {formatMinutesCompact(leg.durationMinutes * (1 - leg.progress))}{" "}
+                      left
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-md-outline-variant/40 pt-2.5 text-[11px] text-md-on-surface-variant">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectLeg(leg.id);
+                    toggleAircraftDetails(leg.id);
+                  }}
+                  className="inline-flex items-center gap-1.5 font-medium text-md-primary transition hover:underline"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>Aircraft & photo</span>
+                  {isAircraftOpen ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                <div className="flex items-center gap-2">
+                  <span className="truncate">{leg.aircraft}</span>
+                  {updatedAgo && <span>· Updated {updatedAgo}</span>}
+                </div>
+              </div>
+
+              {isAircraftOpen && (
+                <div className="mt-2.5" onClick={(e) => e.stopPropagation()}>
+                  <AircraftDetailsCard
+                    enrichment={enrichment}
+                    loading={enrichmentLoading}
+                    aircraftFallback={leg.aircraft}
+                    registrationFallback={leg.registration}
+                  />
+                </div>
               )}
             </div>
           );
         })}
       </div>
 
-      {/* Weather for other airports in the trip (MAN, AMS, CPH) */}
-      {(otherWeather.length > 0 || (weatherError && !palangaWeather)) && (
-        <WeatherStrip weatherList={otherWeather} weatherError={weatherError} />
-      )}
+      {/* Unified Airport Weather (includes Klaipėda / Palanga PLQ wind) */}
+      <WeatherStrip weatherList={weatherList} weatherError={weatherError} />
     </div>
   );
 }
