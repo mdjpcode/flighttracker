@@ -8,42 +8,23 @@ import type {
 } from "./types";
 
 const CPH_WAIT_TIME_BASE = "https://api.cph.dk/wait-time/v1";
-const LOCATION_ID_PATTERN = /^[\da-zA-Z_]{1,20}$/;
+const LOCATION_ID_PATTERN = /^[\da-zA-Z_-]{1,50}$/;
 
 // Starter tier on developer.cph.dk allows 5 calls/min and 100 calls/week.
 const LOCATIONS_TTL_MS = 24 * 60 * 60 * 1000;
 const WAIT_TIME_TTL_MS = 10 * 60 * 1000;
 const MANUAL_REFRESH_COOLDOWN_MS = 60 * 1000;
 
-interface CphWaitTimeLocationRaw {
-  LocationIdentifier?: string;
-  LocationName?: string;
-  LocationType?: string;
-  Comment?: string;
-}
-
-interface CphQueueRaw {
-  QueueName?: string;
-  QueueWaitTimeMessage?: string;
-  QueueDisplayedWaitingTime?: number;
-  QueuePredictedWaitingTime?: number;
-  QueueWaitTimeMinutes?: number;
-  QueueWaitingTime?: number;
-  QueueWaitTimeInterval?: {
-    FromMinutes?: number;
-    ToMinutes?: number;
-  };
-}
-
-interface CphWaitTimeResponseRaw {
-  LocationIdentifier?: string;
-  LocationName?: string;
-  QueueCollection?: CphQueueRaw[];
-  UpdatedDateTime?: string;
+interface CphWaitTimeLocation {
+  id: string;
+  name: string;
+  type: string;
+  comment: string;
 }
 
 interface CachedLocations {
-  items: CphWaitTimeLocationRaw[];
+  items: CphWaitTimeLocation[];
+  shapeNote?: string;
   fetchedAtMs: number;
 }
 
@@ -66,32 +47,105 @@ function asNonNegativeNumber(value: unknown): number | null {
     : null;
 }
 
+function asTrimmedString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function extractString(obj: Record<string, unknown>, ...keys: string[]): string {
+  for (const key of keys) {
+    const val = asTrimmedString(obj[key]);
+    if (val) return val;
+  }
+  return "";
+}
+
+function normalizeLocationsPayload(payload: unknown): {
+  items: CphWaitTimeLocation[];
+  shapeNote?: string;
+} {
+  let rawList: unknown[] | null = null;
+  let shapeNote: string | undefined;
+
+  if (Array.isArray(payload)) {
+    rawList = payload;
+  } else if (payload && typeof payload === "object") {
+    const record = payload as Record<string, unknown>;
+    const wrappedKeys = ["locations", "Locations", "value", "items", "data", "Data"];
+    for (const key of wrappedKeys) {
+      if (Array.isArray(record[key])) {
+        rawList = record[key] as unknown[];
+        break;
+      }
+    }
+    if (!rawList) {
+      const firstArrayEntry = Object.values(record).find((v) => Array.isArray(v));
+      if (Array.isArray(firstArrayEntry)) {
+        rawList = firstArrayEntry;
+      } else {
+        const keys = Object.keys(record).slice(0, 8).join(", ");
+        shapeNote = keys ? `Top-level keys: ${keys}` : "Empty JSON object.";
+      }
+    }
+  } else {
+    shapeNote = payload === null ? "Empty or non-JSON body." : `Unexpected type: ${typeof payload}.`;
+  }
+
+  if (!rawList) {
+    return { items: [], shapeNote };
+  }
+
+  const items: CphWaitTimeLocation[] = [];
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as Record<string, unknown>;
+    const id = extractString(rec, "LocationIdentifier", "locationIdentifier", "id", "Id");
+    const name = extractString(rec, "LocationName", "locationName", "name", "Name");
+    const type = extractString(rec, "LocationType", "locationType", "type", "Type");
+    const comment = extractString(rec, "Comment", "comment");
+    if (!id) continue;
+    items.push({ id, name, type, comment });
+  }
+
+  if (items.length === 0 && rawList.length > 0 && rawList[0] && typeof rawList[0] === "object") {
+    const keys = Object.keys(rawList[0] as Record<string, unknown>).slice(0, 8).join(", ");
+    shapeNote = keys ? `Item keys: ${keys}` : undefined;
+  }
+
+  return { items, shapeNote };
+}
+
 function selectPassportLocation(
-  locations: CphWaitTimeLocationRaw[],
+  locations: CphWaitTimeLocation[],
   schengenCrossing: SchengenCrossing
-): CphWaitTimeLocationRaw | null {
+): CphWaitTimeLocation | null {
   const candidates = locations.filter((loc) => {
-    const id = loc.LocationIdentifier?.trim() ?? "";
-    if (!LOCATION_ID_PATTERN.test(id)) return false;
-    const text = `${id} ${loc.LocationName ?? ""} ${loc.LocationType ?? ""} ${loc.Comment ?? ""}`;
-    return /passport|border|immigration|paskontrol|\bpas\b/i.test(text);
+    if (!LOCATION_ID_PATTERN.test(loc.id)) return false;
+    const text = `${loc.id} ${loc.name} ${loc.type} ${loc.comment}`;
+    return /passport|border|immigration|paskont|\bpas\b|\bpass\b|schengen/i.test(text);
   });
 
   if (candidates.length === 0) return null;
 
   if (schengenCrossing === "entering") {
     const entry = candidates.find((loc) =>
-      /arr|entry|inbound|in\b|ankomst/i.test(`${loc.LocationIdentifier ?? ""} ${loc.LocationName ?? ""}`)
+      /arr|entry|inbound|in\b|ankomst/i.test(`${loc.id} ${loc.name}`)
     );
     if (entry) return entry;
   } else if (schengenCrossing === "exiting") {
     const exit = candidates.find((loc) =>
-      /dep|exit|outbound|out\b|afgang/i.test(`${loc.LocationIdentifier ?? ""} ${loc.LocationName ?? ""}`)
+      /dep|exit|outbound|out\b|afgang/i.test(`${loc.id} ${loc.name}`)
     );
     if (exit) return exit;
   }
 
   return candidates[0];
+}
+
+function formatAvailableLocations(locations: CphWaitTimeLocation[]): string {
+  return locations
+    .slice(0, 12)
+    .map((loc) => (loc.name ? `${loc.id} (${loc.name})` : loc.id))
+    .join(", ");
 }
 
 function normalizeQueues(rawQueues: unknown): {
@@ -107,18 +161,25 @@ function normalizeQueues(rawQueues: unknown): {
   let minMinutes: number | null = null;
   let maxMinutes: number | null = null;
 
-  for (const item of rawQueues as CphQueueRaw[]) {
-    if (!item || typeof item.QueueName !== "string" || !item.QueueName.trim()) {
-      continue;
-    }
+  for (const raw of rawQueues) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const queueName = extractString(item, "QueueName", "queueName");
+    if (!queueName) continue;
 
-    const fromMinutes = asNonNegativeNumber(item.QueueWaitTimeInterval?.FromMinutes);
-    const toMinutes = asNonNegativeNumber(item.QueueWaitTimeInterval?.ToMinutes);
+    const intervalRaw = item.QueueWaitTimeInterval ?? item.queueWaitTimeInterval;
+    const interval =
+      intervalRaw && typeof intervalRaw === "object"
+        ? (intervalRaw as Record<string, unknown>)
+        : undefined;
+
+    const fromMinutes = asNonNegativeNumber(interval?.FromMinutes ?? interval?.fromMinutes);
+    const toMinutes = asNonNegativeNumber(interval?.ToMinutes ?? interval?.toMinutes);
     const waitMinutes =
-      asNonNegativeNumber(item.QueueWaitTimeMinutes) ??
-      asNonNegativeNumber(item.QueueDisplayedWaitingTime) ??
-      asNonNegativeNumber(item.QueueWaitingTime) ??
-      asNonNegativeNumber(item.QueuePredictedWaitingTime);
+      asNonNegativeNumber(item.QueueWaitTimeMinutes ?? item.queueWaitTimeMinutes) ??
+      asNonNegativeNumber(item.QueueDisplayedWaitingTime ?? item.queueDisplayedWaitingTime) ??
+      asNonNegativeNumber(item.QueueWaitingTime ?? item.queueWaitingTime) ??
+      asNonNegativeNumber(item.QueuePredictedWaitingTime ?? item.queuePredictedWaitingTime);
 
     const low = fromMinutes ?? waitMinutes;
     const high = toMinutes ?? waitMinutes ?? fromMinutes;
@@ -129,24 +190,29 @@ function normalizeQueues(rawQueues: unknown): {
       maxMinutes = maxMinutes === null ? high : Math.max(maxMinutes, high);
     }
 
+    const message = extractString(item, "QueueWaitTimeMessage", "queueWaitTimeMessage");
     queues.push({
-      name: item.QueueName.trim(),
+      name: queueName,
       fromMinutes,
       toMinutes,
       waitMinutes,
-      message:
-        typeof item.QueueWaitTimeMessage === "string" && item.QueueWaitTimeMessage.trim()
-          ? item.QueueWaitTimeMessage.trim()
-          : undefined,
+      message: message || undefined,
     });
   }
 
   return { queues, minMinutes, maxMinutes };
 }
 
-async function fetchLocations(apiKey: string, nowMs: number): Promise<CphWaitTimeLocationRaw[]> {
-  if (locationsCache && nowMs - locationsCache.fetchedAtMs < LOCATIONS_TTL_MS) {
-    return locationsCache.items;
+async function fetchLocations(
+  apiKey: string,
+  nowMs: number
+): Promise<{ items: CphWaitTimeLocation[]; shapeNote?: string }> {
+  if (
+    locationsCache &&
+    locationsCache.items.length > 0 &&
+    nowMs - locationsCache.fetchedAtMs < LOCATIONS_TTL_MS
+  ) {
+    return { items: locationsCache.items, shapeNote: locationsCache.shapeNote };
   }
 
   const res = await fetchWithTimeout(
@@ -166,9 +232,11 @@ async function fetchLocations(apiKey: string, nowMs: number): Promise<CphWaitTim
   }
 
   const payload = await safeReadJson<unknown>(res);
-  const items = Array.isArray(payload) ? (payload as CphWaitTimeLocationRaw[]) : [];
-  locationsCache = { items, fetchedAtMs: nowMs };
-  return items;
+  const parsed = normalizeLocationsPayload(payload);
+  if (parsed.items.length > 0) {
+    locationsCache = { ...parsed, fetchedAtMs: nowMs };
+  }
+  return parsed;
 }
 
 async function fetchPassportControlWait(
@@ -200,21 +268,26 @@ async function fetchPassportControlWait(
   }
 
   try {
-    const locations = await fetchLocations(apiKey, nowMs);
+    const { items: locations, shapeNote } = await fetchLocations(apiKey, nowMs);
     const location = selectPassportLocation(locations, schengenCrossing);
-    if (!location?.LocationIdentifier) {
+    if (!location) {
+      const detail =
+        locations.length > 0
+          ? ` Available: ${formatAvailableLocations(locations)}.`
+          : shapeNote
+            ? ` ${shapeNote}`
+            : "";
       return {
         status: "unavailable",
         queues: [],
         minMinutes: null,
         maxMinutes: null,
-        error: "CPH Wait Time API did not list a passport control location.",
+        error: `CPH Wait Time API did not list a passport control location.${detail}`,
       };
     }
 
-    const locationId = location.LocationIdentifier.trim();
     const res = await fetchWithTimeout(
-      `${CPH_WAIT_TIME_BASE}/${encodeURIComponent(locationId)}`,
+      `${CPH_WAIT_TIME_BASE}/${encodeURIComponent(location.id)}`,
       {
         headers: {
           "API-Key": apiKey,
@@ -229,19 +302,27 @@ async function fetchPassportControlWait(
       throw new Error(`CPH Wait Time API returned HTTP ${res.status}`);
     }
 
-    const payload = await safeReadJson<CphWaitTimeResponseRaw>(res);
-    if (!payload) {
+    const rawPayload = await safeReadJson<unknown>(res);
+    if (!rawPayload || typeof rawPayload !== "object") {
       throw new Error("CPH Wait Time API returned an empty or invalid response.");
     }
+    const payload = rawPayload as Record<string, unknown>;
 
-    const { queues, minMinutes, maxMinutes } = normalizeQueues(payload.QueueCollection);
+    const { queues, minMinutes, maxMinutes } = normalizeQueues(
+      payload.QueueCollection ?? payload.queueCollection
+    );
     const info: CphPassportControlInfo = {
       status: "live",
-      locationName: payload.LocationName?.trim() || location.LocationName?.trim() || "Passport control",
+      locationName:
+        extractString(payload, "LocationName", "locationName") ||
+        location.name ||
+        "Passport control",
       queues,
       minMinutes,
       maxMinutes,
-      updatedAtUtc: payload.UpdatedDateTime || new Date(nowMs).toISOString(),
+      updatedAtUtc:
+        extractString(payload, "UpdatedDateTime", "updatedDateTime") ||
+        new Date(nowMs).toISOString(),
       cached: false,
       stale: false,
     };

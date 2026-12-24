@@ -180,7 +180,7 @@ describe("/api/cph-transfer route", () => {
     expect(staleBody.passportControl.error).toMatch(/502/);
   });
 
-  it("handles missing passport control location explicitly", async () => {
+  it("handles missing passport control location explicitly and lists available locations", async () => {
     process.env.CPH_API_KEY = "secret_cph_key";
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(
@@ -199,5 +199,70 @@ describe("/api/cph-transfer route", () => {
     };
     expect(body.passportControl.status).toBe("unavailable");
     expect(body.passportControl.error).toMatch(/did not list a passport control/i);
+    expect(body.passportControl.error).toContain("security (Security)");
+  });
+
+  it("supports wrapped camelCase location payloads with hyphenated IDs and does not cache empty lists", async () => {
+    process.env.CPH_API_KEY = "secret_cph_key";
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            locations: [
+              {
+                locationIdentifier: "passport-arr-east",
+                locationName: "Non-Schengen Arrivals",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            locationName: "Non-Schengen Arrivals",
+            updatedDateTime: "2026-12-24T10:00:00.000Z",
+            queueCollection: [
+              {
+                queueName: "EU / EEA",
+                queueWaitTimeInterval: { fromMinutes: 1, toMinutes: 3 },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+
+    const emptyRes = await GET(
+      new NextRequest(
+        "http://localhost/api/cph-transfer?fromGate=E136&toGate=A6&schengenCrossing=entering"
+      )
+    );
+    const emptyBody = (await emptyRes.json()) as {
+      passportControl: { status: string; error: string };
+    };
+    expect(emptyBody.passportControl.status).toBe("unavailable");
+    expect(emptyBody.passportControl.error).toMatch(/Empty JSON object/i);
+
+    const liveRes = await GET(
+      new NextRequest(
+        "http://localhost/api/cph-transfer?fromGate=E136&toGate=A6&schengenCrossing=entering"
+      )
+    );
+    const liveBody = (await liveRes.json()) as {
+      passportControl: { status: string; minMinutes: number; maxMinutes: number };
+    };
+    expect(liveBody.passportControl.status).toBe("live");
+    expect(liveBody.passportControl.minMinutes).toBe(1);
+    expect(liveBody.passportControl.maxMinutes).toBe(3);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
