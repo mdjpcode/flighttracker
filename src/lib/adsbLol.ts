@@ -25,6 +25,7 @@ interface AdsbLolResponse {
 
 export interface AdsbLolMatch {
   livePosition: LivePosition;
+  onGround?: boolean;
   icao24?: string;
   registration?: string;
   aircraftType?: string;
@@ -100,6 +101,9 @@ export function parseAdsbLolAircraft(
       ? Math.round(ac.seen_pos * 1000)
       : 0;
 
+  const onGround =
+    ac.alt_baro === "ground" || (altitudeFt === 0 && groundSpeedKts < 45);
+
   return {
     livePosition: {
       lat: ac.lat,
@@ -112,6 +116,7 @@ export function parseAdsbLolAircraft(
       source: "adsb.lol",
       icao24,
     },
+    onGround,
     icao24,
     registration: ac.r?.trim().toUpperCase() || undefined,
     aircraftType: ac.t?.trim().toUpperCase() || undefined,
@@ -127,7 +132,7 @@ async function queryAdsbLol(path: string, cacheKey: string): Promise<AdsbLolMatc
   }
 
   const headers: Record<string, string> = {
-    "User-Agent": "AeroFlight3D/1.0 (https://github.com/mdjpcode/flighttracker)",
+    "User-Agent": "ManPlqFlightTracker/1.0 (https://github.com/mdjpcode/flighttracker)",
   };
   const apiKey = process.env.ADSBLOL_API_KEY?.trim();
   if (apiKey) {
@@ -182,6 +187,34 @@ export async function fetchAdsbLolPosition(identifiers: {
     return queryAdsbLol(
       `/v2/reg/${encodeURIComponent(cleanReg)}`,
       `reg:${cleanReg}`
+    );
+  }
+
+  return null;
+}
+
+/**
+ * Look up where the physical aircraft (tail/hex) is right now, independent of
+ * the scheduled outbound flight callsign — used for inbound-aircraft checks.
+ */
+export async function fetchAdsbLolByAircraft(identifiers: {
+  reg?: string;
+  hex?: string;
+}): Promise<AdsbLolMatch | null> {
+  const cleanReg = identifiers.reg?.trim().toUpperCase();
+  if (cleanReg && cleanReg !== "N/A" && /^[A-Z0-9-]{2,12}$/.test(cleanReg)) {
+    const byReg = await queryAdsbLol(
+      `/v2/reg/${encodeURIComponent(cleanReg)}`,
+      `reg:${cleanReg}`
+    );
+    if (byReg) return byReg;
+  }
+
+  const cleanHex = identifiers.hex?.trim().toUpperCase();
+  if (cleanHex && /^[0-9A-F]{6}$/.test(cleanHex)) {
+    return queryAdsbLol(
+      `/v2/hex/${encodeURIComponent(cleanHex)}`,
+      `hex:${cleanHex}`
     );
   }
 

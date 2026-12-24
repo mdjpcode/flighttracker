@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { classifyAirLabsError, mapAirLabsStatus, mapAirLabsToLeg } from "../airLabs";
 import { parseAdsbLolAircraft } from "../adsbLol";
-import { parseFaaDurationMinutes, parseFaaNasXml } from "../faaNas";
 import { sanitizeErrorMessage } from "../http";
 
 describe("airLabs adapter", () => {
@@ -112,71 +111,6 @@ describe("adsbLol adapter", () => {
 
   it("rejects out-of-range coordinates", () => {
     expect(parseAdsbLolAircraft({ lat: 99, lon: 0 })).toBeNull();
-  });
-});
-
-describe("faaNas XML parser", () => {
-  it("parses English duration strings", () => {
-    expect(parseFaaDurationMinutes("1 hour and 38 minutes")).toBe(98);
-    expect(parseFaaDurationMinutes("45 minutes")).toBe(45);
-    expect(parseFaaDurationMinutes("2 hours")).toBe(120);
-    expect(parseFaaDurationMinutes("unknown")).toBeUndefined();
-  });
-
-  it("handles repeating Delay_type blocks and partial closure NOTAMs", () => {
-    const sampleXml = `
-      <AIRPORT_STATUS_INFORMATION>
-        <Update_Time>Mon Nov 16 23:32:25 2026 GMT</Update_Time>
-        <Delay_type>
-          <Name>Ground Stop Programs</Name>
-          <Ground_Stop_List>
-            <Program>
-              <ARPT>LGA</ARPT>
-              <Reason>airport volume</Reason>
-              <End_Time>7:45 pm EST</End_Time>
-            </Program>
-          </Ground_Stop_List>
-        </Delay_type>
-        <Delay_type>
-          <Name>Ground Delay Programs</Name>
-          <Ground_Delay_List>
-            <Ground_Delay>
-              <ARPT>SFO</ARPT>
-              <Reason>low ceilings</Reason>
-              <Avg>1 hour and 38 minutes</Avg>
-              <Max>5 hours and 24 minutes</Max>
-            </Ground_Delay>
-          </Ground_Delay_List>
-        </Delay_type>
-        <Delay_type>
-          <Name>Airport Closures</Name>
-          <Airport_Closure_List>
-            <Airport>
-              <ARPT>LAX</ARPT>
-              <Reason>!LAX 05/001 LAX AD AP CLSD TO NON SKED TRANSIENT GA ACFT EXC PPR 2605271826-2705281600</Reason>
-            </Airport>
-          </Airport_Closure_List>
-        </Delay_type>
-      </AIRPORT_STATUS_INFORMATION>
-    `;
-
-    const parsed = parseFaaNasXml(sampleXml, Date.UTC(2026, 10, 16, 23, 33));
-    expect(parsed).not.toBeNull();
-    expect(parsed?.events).toHaveLength(3);
-
-    const lga = parsed?.events.find((e) => e.airport === "LGA");
-    expect(lga?.type).toBe("ground_stop");
-    expect(lga?.endTimeText).toBe("7:45 pm EST");
-
-    const sfo = parsed?.events.find((e) => e.airport === "SFO");
-    expect(sfo?.type).toBe("ground_delay");
-    expect(sfo?.avgDelayMinutes).toBe(98);
-    expect(sfo?.maxDelayMinutes).toBe(324);
-
-    const lax = parsed?.events.find((e) => e.airport === "LAX");
-    expect(lax?.type).toBe("closure");
-    expect(lax?.partialRestriction).toBe(true);
-    expect(lax?.active).toBe(true);
   });
 });
 

@@ -1,9 +1,10 @@
-import { isSameCountry, resolveAirport } from "./airports";
+import { getSchengenCrossing, isSameCountry, resolveAirport } from "./airports";
 import type {
   ComputedLeg,
   ConnectionAssessment,
   ConnectionRiskLevel,
   FlightLeg,
+  SchengenCrossing,
 } from "./types";
 
 const MS_PER_MINUTE = 60_000;
@@ -25,10 +26,19 @@ function diffMinutes(startIso: string, endIso: string): number {
   return Math.round((end - start) / MS_PER_MINUTE);
 }
 
+export function formatMinutesCompact(minutes: number): string {
+  const abs = Math.max(0, Math.round(minutes));
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
 /**
  * Compute estimated times, effective delays, and real-time schedule progress
  * for every leg in a journey based on actual live timestamps.
- * If AviationStack reports `delayMinutes > 0` while leaving `estimated === scheduled`,
+ * If a provider reports `delayMinutes > 0` while leaving `estimated === scheduled`,
  * apply `delayMinutes` so connection risk never underestimates delays.
  */
 export function computeJourneyLegs(
@@ -85,18 +95,26 @@ export function computeJourneyLegs(
   });
 }
 
+export interface AssessConnectionsOptions {
+  separateTickets?: boolean;
+}
+
 /**
- * Assess connection risk between consecutive legs, factoring in airport changes,
- * airport MCT, terminal change, and international immigration/customs transfer
- * (including US international-to-international transit).
+ * Assess connection risk between consecutive legs, factoring in:
+ * - Schengen external border crossings (e.g. MAN ↔ AMS/CPH ↔ PLQ)
+ * - Copenhagen transfer security re-check when arriving from non-Schengen (UK)
+ * - Single ticket vs separate tickets (bag collection & re-check)
+ * - Airport changes and terminal changes
  */
 export function assessConnections(
-  computedLegs: ComputedLeg[]
+  computedLegs: ComputedLeg[],
+  options: AssessConnectionsOptions = {}
 ): ConnectionAssessment[] {
   if (computedLegs.length < 2) {
     return [];
   }
 
+  const separateTickets = Boolean(options.separateTickets);
   const assessments: ConnectionAssessment[] = [];
 
   for (let i = 0; i < computedLegs.length - 1; i++) {
@@ -122,23 +140,49 @@ export function assessConnections(
       hub?.countryCode?.toUpperCase() === "US" ||
       hub?.country.toLowerCase() === "united states";
 
-    const isInternationalTransfer = Boolean(
+    const schengenCrossing: SchengenCrossing = airportChange
+      ? "none"
+      : getSchengenCrossing(originAirport, hub, nextDestAirport);
+
+    const isUsOrDomesticEntry = Boolean(
       originAirport &&
         hub &&
         !isSameCountry(originAirport, hub) &&
         (hubIsUs || (nextDestAirport && isSameCountry(nextDestAirport, hub)))
     );
 
-    const baseMct = hub?.defaultMctMinutes ?? 45;
+    const isInternationalTransfer =
+      isUsOrDomesticEntry || schengenCrossing !== "none";
+
+    // CPH requires non-Schengen arrivals (including UK) to clear transfer security before proceeding.
+    const cphInboundSecurity =
+      !airportChange &&
+      airportIata === "CPH" &&
+      schengenCrossing === "entering";
+
+    const securityRecheckRequired = separateTickets || cphInboundSecurity;
+
+    const baseMctMinutes = hub?.defaultMctMinutes ?? 45;
     const airportChangePenalty = airportChange ? 90 : 0;
     const terminalPenalty = terminalChange
       ? hub?.terminalChangeExtraMinutes ?? 20
       : 0;
-    const intlPenalty = isInternationalTransfer
+    const borderExtraMinutes = isInternationalTransfer
       ? hub?.internationalExtraMinutes ?? 25
       : 0;
+    // Avoid double-counting security re-check when separate-ticket buffer already covers it.
+    const securityExtraMinutes =
+      cphInboundSecurity && !separateTickets ? 15 : 0;
+    const separateTicketExtraMinutes =
+      separateTickets && !airportChange ? 90 : 0;
+
     const minimumConnectionMinutes =
-      baseMct + airportChangePenalty + terminalPenalty + intlPenalty;
+      baseMctMinutes +
+      airportChangePenalty +
+      terminalPenalty +
+      borderExtraMinutes +
+      securityExtraMinutes +
+      separateTicketExtraMinutes;
 
     const scheduledLayoverMinutes = diffMinutes(
       inbound.scheduledArrivalUtc,
@@ -158,6 +202,9 @@ export function assessConnections(
       toAirportIata,
       terminalChange,
       isInternationalTransfer,
+      schengenCrossing,
+      securityExtraMinutes,
+      separateTickets,
       airportIata,
       toTerminal: outbound.departureTerminal,
       toGate: outbound.departureGate,
@@ -165,11 +212,15 @@ export function assessConnections(
 
     const transferNote = airportChange
       ? `Ground transfer required: ${airportIata} → ${toAirportIata}`
-      : terminalChange
-        ? hub?.transferNote ?? "Inter-terminal transfer"
-        : inbound.arrivalTerminal === "Terminal TBD"
-          ? "Terminal not yet assigned"
-          : `Same terminal (${inbound.arrivalTerminal})`;
+      : schengenCrossing === "entering"
+        ? `Entering Schengen · passport control${cphInboundSecurity ? " + security" : ""}`
+        : schengenCrossing === "exiting"
+          ? "Exiting Schengen · passport control"
+          : terminalChange
+            ? hub?.transferNote ?? "Inter-terminal transfer"
+            : inbound.arrivalTerminal === "Terminal TBD"
+              ? hub?.transferNote ?? "Check airport screens for gate"
+              : `Same terminal (${inbound.arrivalTerminal})`;
 
     assessments.push({
       fromLegId: inbound.id,
@@ -180,6 +231,10 @@ export function assessConnections(
       scheduledLayoverMinutes,
       effectiveBufferMinutes,
       minimumConnectionMinutes,
+      baseMctMinutes,
+      borderExtraMinutes,
+      securityExtraMinutes,
+      separateTicketExtraMinutes,
       terminalChange,
       fromTerminal: inbound.arrivalTerminal,
       toTerminal: outbound.departureTerminal,
@@ -187,6 +242,9 @@ export function assessConnections(
       toGate: outbound.departureGate,
       transferNote,
       isInternationalTransfer,
+      schengenCrossing,
+      securityRecheckRequired,
+      separateTickets,
       riskLevel,
       headline,
       detail,
@@ -205,6 +263,9 @@ interface ClassifyInput {
   toAirportIata: string;
   terminalChange: boolean;
   isInternationalTransfer: boolean;
+  schengenCrossing: SchengenCrossing;
+  securityExtraMinutes: number;
+  separateTickets: boolean;
   airportIata: string;
   toTerminal: string;
   toGate: string;
@@ -224,6 +285,9 @@ function classifyConnectionRisk(input: ClassifyInput): {
     toAirportIata,
     terminalChange,
     isInternationalTransfer,
+    schengenCrossing,
+    securityExtraMinutes,
+    separateTickets,
     airportIata,
     toTerminal,
     toGate,
@@ -233,56 +297,70 @@ function classifyConnectionRisk(input: ClassifyInput): {
     return {
       riskLevel: "cancelled",
       headline: "FLIGHT CANCELLED",
-      detail: `Rebooking required at ${airportIata}. Contact airline immediately.`,
+      detail: `Rebooking needed at ${airportIata}. Contact the airline as soon as possible.`,
     };
   }
 
-  const gateCloseThreshold = airportChange ? 45 : 15;
+  const gateCloseThreshold = airportChange || separateTickets ? 45 : 15;
   const marginOverMct = effectiveBufferMinutes - minimumConnectionMinutes;
+  const bufferLabel = formatMinutesCompact(effectiveBufferMinutes);
+  const minLabel = formatMinutesCompact(minimumConnectionMinutes);
+
+  const reasonParts: string[] = [];
+  if (schengenCrossing === "entering") {
+    reasonParts.push("Schengen entry passport control");
+  } else if (schengenCrossing === "exiting") {
+    reasonParts.push("Schengen exit passport control");
+  } else if (isInternationalTransfer) {
+    reasonParts.push("customs & passport control");
+  }
+  if (securityExtraMinutes > 0) reasonParts.push("transfer security");
+  if (separateTickets && !airportChange) reasonParts.push("bag collection & re-check");
+  if (terminalChange) reasonParts.push(`terminal change to ${toTerminal}`);
+  const reasonSuffix = reasonParts.length > 0 ? ` (${reasonParts.join(" + ")})` : "";
 
   if (effectiveBufferMinutes < gateCloseThreshold) {
     return {
       riskLevel: "missed",
       headline:
         effectiveBufferMinutes <= 0
-          ? `MISSED CONNECTION · ${Math.abs(effectiveBufferMinutes)}m past departure`
-          : `LIKELY MISSED · ${effectiveBufferMinutes}m left`,
+          ? `MISSED · ${formatMinutesCompact(Math.abs(effectiveBufferMinutes))} past departure`
+          : `LIKELY MISSED · ${bufferLabel} left`,
       detail: airportChange
-        ? `Insufficient time for airport transfer (${airportIata} → ${toAirportIata}). Contact airline immediately.`
-        : `Below ${gateCloseThreshold}m gate-close cutoff at ${airportIata}. Ask gate agent about next rebooking option.`,
+        ? `Not enough time to transfer from ${airportIata} to ${toAirportIata}. Contact airline immediately.`
+        : separateTickets
+          ? `Below ${gateCloseThreshold}m needed to collect bags and check in again at ${airportIata}.`
+          : `Below ${gateCloseThreshold}m gate-close cutoff at ${airportIata}. Speak to staff for rebooking options.`,
     };
   }
 
   if (marginOverMct < -10) {
     return {
       riskLevel: "at_risk",
-      headline: `AT RISK · ${effectiveBufferMinutes}m buffer`,
+      headline: `AT RISK · ${bufferLabel} buffer`,
       detail: airportChange
-        ? `Tight self-transfer between ${airportIata} and ${toAirportIata} (recommended: ${minimumConnectionMinutes}m).`
-        : `Below ${minimumConnectionMinutes}m minimum for ${airportIata}${
-            isInternationalTransfer ? " (incl. customs)" : ""
-          }${terminalChange ? ` + terminal change to ${toTerminal}` : ""}.`,
+        ? `Very tight self-transfer between ${airportIata} and ${toAirportIata} (allow ${minLabel}).`
+        : `Below ${minLabel} recommended at ${airportIata}${reasonSuffix}. Head straight off the plane and ask staff for fast-track help if available.`,
     };
   }
 
   if (marginOverMct < 20) {
+    const gateNote = toGate !== "TBD" ? ` to Gate ${toGate}` : "";
     return {
       riskLevel: "tight",
-      headline: `TIGHT CONNECTION · ${effectiveBufferMinutes}m buffer`,
+      headline: `TIGHT · ${bufferLabel} buffer`,
       detail: airportChange
-        ? `Allow plenty of time for ground transfer ${airportIata} → ${toAirportIata}. Minimum recommended: ${minimumConnectionMinutes}m.`
-        : `Head straight to ${toTerminal} Gate ${toGate}${
-            terminalChange ? " via terminal transit" : ""
-          }. Minimum recommended: ${minimumConnectionMinutes}m.`,
+        ? `Allow plenty of time for ground transfer ${airportIata} → ${toAirportIata} (recommended: ${minLabel}).`
+        : `Go straight${gateNote} after landing at ${airportIata}${reasonSuffix}. Recommended minimum: ${minLabel}.`,
     };
   }
 
   return {
     riskLevel: "safe",
-    headline: `SAFE CONNECTION · ${effectiveBufferMinutes}m buffer`,
+    headline: `LIKELY SAFE · ${bufferLabel} buffer`,
     detail: airportChange
-      ? `Comfortable transfer window ${airportIata} → ${toAirportIata} (${marginOverMct}m above ${minimumConnectionMinutes}m minimum).`
-      : `Comfortable transfer at ${airportIata} (${marginOverMct}m above ${minimumConnectionMinutes}m minimum).`,
+      ? `Comfortable transfer window ${airportIata} → ${toAirportIata} (${marginOverMct}m above ${minLabel} minimum).`
+      : `Comfortable time at ${airportIata}${reasonSuffix} — ${formatMinutesCompact(marginOverMct)} above the ${minLabel} recommended minimum.`,
   };
 }
 

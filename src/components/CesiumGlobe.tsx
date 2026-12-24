@@ -1,18 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import "cesium/Build/Cesium/Widgets/widgets.css";
 import { resolveAirport } from "@/lib/airports";
-import { buildFlightRoutePoints } from "@/lib/flightMath";
+import { buildFlightRoutePoints, greatCircleDistanceNm } from "@/lib/flightMath";
 import type {
   Airport,
-  AirspaceHazard,
   ComputedLeg,
   FlightTelemetry,
-  LiveAircraft,
   RadarFrame,
 } from "@/lib/types";
 
-export type CameraMode = "globe" | "chase" | "2d";
+export type CameraMode = "globe" | "2d";
 
 interface CesiumGlobeProps {
   legs: ComputedLeg[];
@@ -21,20 +20,15 @@ interface CesiumGlobeProps {
   cameraMode: CameraMode;
   recenterSignal: number;
   showWeatherRadar: boolean;
-  showHazards?: boolean;
   showAirports: boolean;
-  showLiveRadar: boolean;
   radarFrame: RadarFrame | null;
-  hazards?: AirspaceHazard[];
-  liveAircraft: LiveAircraft[];
-  onSelectLiveAircraft: (aircraft: LiveAircraft | null) => void;
   onSelectLeg: (legId: string) => void;
   onMapWarning?: (warning: string | null) => void;
 }
 
 const FEET_TO_METERS = 0.3048;
 
-function createPlaneSvgDataUrl(color = "#38bdf8", glow = "#0ea5e9"): string {
+function createPlaneSvgDataUrl(color = "#e0f2fe", glow = "#38bdf8"): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
     <defs>
       <filter id="g" x="-40%" y="-40%" width="180%" height="180%">
@@ -48,18 +42,7 @@ function createPlaneSvgDataUrl(color = "#38bdf8", glow = "#0ea5e9"): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-const ACTIVE_PLANE_ICON = createPlaneSvgDataUrl("#e0f2fe", "#38bdf8");
-const RADAR_PLANE_ICON = createPlaneSvgDataUrl("#fbbf24", "#f59e0b");
-
-function hazardColorHex(hazard: string): string {
-  const h = hazard.toUpperCase();
-  if (h.includes("CONV") || h.includes("TS") || h.includes("THUNDER")) return "#f43f5e";
-  if (h.includes("TURB")) return "#f59e0b";
-  if (h.includes("ICE") || h.includes("ICING")) return "#06b6d4";
-  if (h.includes("VA") || h.includes("VOLC") || h.includes("ASH")) return "#a855f7";
-  if (h.includes("TC") || h.includes("CYCLONE")) return "#f97316";
-  return "#eab308";
-}
+const ACTIVE_PLANE_ICON = createPlaneSvgDataUrl();
 
 type CesiumModule = typeof import("cesium");
 
@@ -70,13 +53,8 @@ export default function CesiumGlobe({
   cameraMode,
   recenterSignal,
   showWeatherRadar,
-  showHazards = false,
   showAirports,
-  showLiveRadar,
   radarFrame,
-  hazards = [],
-  liveAircraft,
-  onSelectLiveAircraft,
   onSelectLeg,
   onMapWarning,
 }: CesiumGlobeProps) {
@@ -86,21 +64,17 @@ export default function CesiumGlobe({
   const radarLayerRef = useRef<import("cesium").ImageryLayer | null>(null);
   const journeyEntitiesRef = useRef<import("cesium").Entity[]>([]);
   const planeEntityRef = useRef<import("cesium").Entity | null>(null);
-  const liveAircraftEntitiesRef = useRef<import("cesium").Entity[]>([]);
-  const hazardEntitiesRef = useRef<import("cesium").Entity[]>([]);
   const lastCameraKeyRef = useRef<string>("");
 
   const [viewerReady, setViewerReady] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
 
-  const onSelectLiveAircraftRef = useRef(onSelectLiveAircraft);
   const onSelectLegRef = useRef(onSelectLeg);
   const onMapWarningRef = useRef(onMapWarning);
   useEffect(() => {
-    onSelectLiveAircraftRef.current = onSelectLiveAircraft;
     onSelectLegRef.current = onSelectLeg;
     onMapWarningRef.current = onMapWarning;
-  }, [onSelectLiveAircraft, onSelectLeg, onMapWarning]);
+  }, [onSelectLeg, onMapWarning]);
 
   // 1. Initialize Cesium Viewer once with proper cleanup and Ion fallback
   useEffect(() => {
@@ -152,7 +126,7 @@ export default function CesiumGlobe({
             terrainProvider = await Cesium.createWorldTerrainAsync();
           } catch {
             onMapWarningRef.current?.(
-              "Cesium World Terrain unavailable; displaying standard ellipsoid globe."
+              "Cesium World Terrain unavailable; displaying standard globe."
             );
           }
         }
@@ -177,7 +151,6 @@ export default function CesiumGlobe({
           maximumRenderTimeChange: Number.POSITIVE_INFINITY,
         });
 
-        // Keep GPU load reasonable on high-DPI phones so the page stays responsive
         viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.5);
         viewer.scene.backgroundColor = Cesium.Color.fromCssColorString("#040914");
         viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString("#071122");
@@ -188,7 +161,6 @@ export default function CesiumGlobe({
         }
         viewer.scene.globe.depthTestAgainstTerrain = false;
 
-        // Notify user instead of silently failing if base tiles fail to load
         let tileWarned = false;
         imageryProvider.errorEvent.addEventListener(() => {
           if (!tileWarned) {
@@ -211,20 +183,12 @@ export default function CesiumGlobe({
           (movement: { position: import("cesium").Cartesian2 }) => {
             if (viewer.isDestroyed()) return;
             const picked = viewer.scene.pick(movement.position);
-            if (!Cesium.defined(picked) || !picked.id) {
-              onSelectLiveAircraftRef.current(null);
-              return;
-            }
+            if (!Cesium.defined(picked) || !picked.id) return;
             const entity = picked.id as import("cesium").Entity;
             const props = entity.properties;
             if (!props) return;
             const kind = props.kind?.getValue(Cesium.JulianDate.now());
-            if (kind === "live-aircraft") {
-              const payload = props.aircraft?.getValue(
-                Cesium.JulianDate.now()
-              ) as LiveAircraft;
-              if (payload) onSelectLiveAircraftRef.current(payload);
-            } else if (kind === "journey-leg") {
+            if (kind === "journey-leg") {
               const legId = props.legId?.getValue(Cesium.JulianDate.now()) as string;
               if (legId) onSelectLegRef.current(legId);
             }
@@ -260,7 +224,7 @@ export default function CesiumGlobe({
     };
   }, []);
 
-  // 2. Toggle live RainViewer weather radar imagery layer
+  // 2. Toggle live RainViewer precipitation radar imagery layer
   useEffect(() => {
     const viewer = viewerRef.current;
     const Cesium = cesiumRef.current;
@@ -285,7 +249,7 @@ export default function CesiumGlobe({
     viewer.scene.requestRender();
   }, [viewerReady, showWeatherRadar, radarFrame]);
 
-  // 3. Render multi-leg 3D flight arcs and airport beacons
+  // 3. Render multi-leg flight arcs and airport pins
   useEffect(() => {
     const viewer = viewerRef.current;
     const Cesium = cesiumRef.current;
@@ -296,7 +260,6 @@ export default function CesiumGlobe({
     }
     journeyEntitiesRef.current = [];
 
-    const altitudeScale = cameraMode === "chase" ? 1 : 6;
     const visitedAirports = new Map<string, Airport>();
 
     for (const leg of legs) {
@@ -312,14 +275,14 @@ export default function CesiumGlobe({
         origin,
         dest,
         leg.cruiseAltitudeFt,
-        72
+        64
       );
 
       const positions = routePoints.map((pt) =>
         Cesium.Cartesian3.fromDegrees(
           pt.lon,
           pt.lat,
-          pt.altitudeFt * FEET_TO_METERS * altitudeScale
+          pt.altitudeFt * FEET_TO_METERS * 4
         )
       );
 
@@ -331,30 +294,17 @@ export default function CesiumGlobe({
           width: isActive ? 5 : 3,
           material: isActive
             ? new Cesium.PolylineGlowMaterialProperty({
-                glowPower: 0.28,
+                glowPower: 0.25,
                 taperPower: 1.0,
                 color: Cesium.Color.fromCssColorString("#38bdf8"),
               })
             : new Cesium.PolylineDashMaterialProperty({
-                color: Cesium.Color.fromCssColorString("#f59e0b").withAlpha(0.75),
+                color: Cesium.Color.fromCssColorString("#f59e0b").withAlpha(0.8),
                 dashLength: 14,
               }),
         },
       });
       journeyEntitiesRef.current.push(routeEntity);
-
-      if (isActive && cameraMode !== "2d") {
-        const wallEntity = viewer.entities.add({
-          wall: {
-            positions,
-            minimumHeights: routePoints.map(() => 0),
-            material: Cesium.Color.fromCssColorString("#0ea5e9").withAlpha(
-              cameraMode === "chase" ? 0.18 : 0.08
-            ),
-          },
-        });
-        journeyEntitiesRef.current.push(wallEntity);
-      }
     }
 
     if (showAirports) {
@@ -372,7 +322,7 @@ export default function CesiumGlobe({
             font: "600 12px ui-sans-serif, system-ui, sans-serif",
             fillColor: Cesium.Color.fromCssColorString("#f8fafc"),
             showBackground: true,
-            backgroundColor: Cesium.Color.fromCssColorString("#0b1528").withAlpha(0.82),
+            backgroundColor: Cesium.Color.fromCssColorString("#0b1528").withAlpha(0.85),
             backgroundPadding: new Cesium.Cartesian2(6, 4),
             pixelOffset: new Cesium.Cartesian2(0, -18),
             verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
@@ -384,9 +334,9 @@ export default function CesiumGlobe({
     }
 
     viewer.scene.requestRender();
-  }, [viewerReady, legs, activeLegId, showAirports, cameraMode]);
+  }, [viewerReady, legs, activeLegId, showAirports]);
 
-  // 4. Update active aircraft position & 3D chase camera
+  // 4. Update active aircraft position marker
   useEffect(() => {
     const viewer = viewerRef.current;
     const Cesium = cesiumRef.current;
@@ -398,16 +348,12 @@ export default function CesiumGlobe({
         viewer.entities.remove(planeEntityRef.current);
         planeEntityRef.current = null;
       }
-      if (cameraMode === "chase") {
-        viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
-      }
       viewer.scene.requestRender();
       return;
     }
 
-    const altitudeScale = cameraMode === "chase" ? 1 : 6;
     const altitudeMeters =
-      Math.max(500, activeTelemetry.altitudeFt * FEET_TO_METERS) * altitudeScale;
+      Math.max(500, activeTelemetry.altitudeFt * FEET_TO_METERS) * 4;
     const position = Cesium.Cartesian3.fromDegrees(
       activeTelemetry.lon,
       activeTelemetry.lat,
@@ -415,7 +361,7 @@ export default function CesiumGlobe({
     );
 
     const tag = activeTelemetry.isLivePosition ? "LIVE" : "EST";
-    const callout = `${activeLeg.flightNumber} [${tag}] · ${activeTelemetry.altitudeFt.toLocaleString()} ft · ${activeTelemetry.groundSpeedKts} kts`;
+    const callout = `${activeLeg.flightNumber} [${tag}]`;
     const rotationRad = -Cesium.Math.toRadians(activeTelemetry.headingDeg);
 
     if (!planeEntityRef.current) {
@@ -453,156 +399,70 @@ export default function CesiumGlobe({
       }
     }
 
-    if (cameraMode === "chase") {
-      const headingRad = Cesium.Math.toRadians(activeTelemetry.headingDeg);
-      const pitchRad = Cesium.Math.toRadians(-18);
-      const rangeMeters = 65_000;
-      viewer.camera.lookAt(
-        position,
-        new Cesium.HeadingPitchRange(headingRad, pitchRad, rangeMeters)
-      );
-    }
-
     viewer.scene.requestRender();
-  }, [viewerReady, legs, activeLegId, activeTelemetry, cameraMode]);
+  }, [viewerReady, legs, activeLegId, activeTelemetry]);
 
-  // 5. Handle camera mode transitions & recenter (avoids resetting camera every minute)
+  // 5. Frame the full journey nicely (default centered on UK–Baltic corridor)
   useEffect(() => {
     const viewer = viewerRef.current;
     const Cesium = cesiumRef.current;
     if (!viewerReady || !viewer || viewer.isDestroyed() || !Cesium) return;
 
-    const activeLeg = legs.find((l) => l.id === activeLegId) ?? legs[0];
-    const origin = activeLeg ? resolveAirport(activeLeg.originIata, activeLeg) : undefined;
-    const dest = activeLeg ? resolveAirport(activeLeg.destinationIata, activeLeg) : undefined;
-    const routeKey = origin && dest ? `${origin.iata}-${dest.iata}` : "default";
-    const cameraKey = `${cameraMode}:${activeLeg?.id ?? "none"}:${routeKey}:${recenterSignal}`;
-
-    if (cameraKey === lastCameraKeyRef.current) {
-      return;
-    }
+    const legKey = legs.map((l) => `${l.originIata}-${l.destinationIata}`).join(",");
+    const cameraKey = `${cameraMode}:${legKey}:${recenterSignal}`;
+    if (cameraKey === lastCameraKeyRef.current) return;
     lastCameraKeyRef.current = cameraKey;
 
-    if (cameraMode === "2d") {
-      viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
-      if (viewer.scene.mode !== Cesium.SceneMode.SCENE2D) {
-        viewer.scene.morphTo2D(0);
-      }
-    } else if (viewer.scene.mode !== Cesium.SceneMode.SCENE3D) {
-      viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+    if (cameraMode === "2d" && viewer.scene.mode !== Cesium.SceneMode.SCENE2D) {
+      viewer.scene.morphTo2D(0);
+    } else if (cameraMode === "globe" && viewer.scene.mode !== Cesium.SceneMode.SCENE3D) {
       viewer.scene.morphTo3D(0);
     }
 
-    if (cameraMode !== "chase") {
-      viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
-      if (origin && dest) {
-        const midLat = (origin.lat + dest.lat) / 2;
-        const midLon = (origin.lon + dest.lon) / 2;
-        viewer.camera.flyTo({
-          destination: Cesium.Cartesian3.fromDegrees(midLon, midLat - 4, 8_200_000),
-          orientation: {
-            heading: 0,
-            pitch: Cesium.Math.toRadians(-82),
-            roll: 0,
-          },
-          duration: 1.0,
-        });
-      } else {
-        viewer.camera.flyTo({
-          destination: Cesium.Cartesian3.fromDegrees(-2.5, 49.0, 7_500_000),
-          orientation: {
-            heading: 0,
-            pitch: Cesium.Math.toRadians(-85),
-            roll: 0,
-          },
-          duration: 0.9,
-        });
-      }
+    const points: Airport[] = [];
+    for (const leg of legs) {
+      const origin = resolveAirport(leg.originIata, leg);
+      const dest = resolveAirport(leg.destinationIata, leg);
+      if (origin) points.push(origin);
+      if (dest) points.push(dest);
+    }
+
+    if (points.length >= 2) {
+      const lats = points.map((p) => p.lat);
+      const lons = points.map((p) => p.lon);
+      const minLat = Math.min(...lats);
+      const maxLat = Math.max(...lats);
+      const minLon = Math.min(...lons);
+      const maxLon = Math.max(...lons);
+      const midLat = (minLat + maxLat) / 2;
+      const midLon = (minLon + maxLon) / 2;
+      const spanNm = greatCircleDistanceNm(minLat, minLon, maxLat, maxLon);
+      const altitude = Math.min(8_500_000, Math.max(1_400_000, spanNm * 2800));
+
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(midLon, midLat - 1.5, altitude),
+        orientation: {
+          heading: 0,
+          pitch: Cesium.Math.toRadians(-82),
+          roll: 0,
+        },
+        duration: 0.85,
+      });
+    } else {
+      // Default framing over Manchester — Amsterdam/Copenhagen — Palanga
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(9.5, 53.2, 2_900_000),
+        orientation: {
+          heading: 0,
+          pitch: Cesium.Math.toRadians(-84),
+          roll: 0,
+        },
+        duration: 0.8,
+      });
     }
 
     viewer.scene.requestRender();
-  }, [viewerReady, cameraMode, activeLegId, legs, recenterSignal]);
-
-  // 6. Render live OpenSky ADS-B aircraft layer
-  useEffect(() => {
-    const viewer = viewerRef.current;
-    const Cesium = cesiumRef.current;
-    if (!viewerReady || !viewer || viewer.isDestroyed() || !Cesium) return;
-
-    for (const entity of liveAircraftEntitiesRef.current) {
-      viewer.entities.remove(entity);
-    }
-    liveAircraftEntitiesRef.current = [];
-
-    if (showLiveRadar) {
-      for (const ac of liveAircraft) {
-        const entity = viewer.entities.add({
-          position: Cesium.Cartesian3.fromDegrees(
-            ac.lon,
-            ac.lat,
-            Math.max(300, ac.altitudeFt * FEET_TO_METERS)
-          ),
-          properties: new Cesium.PropertyBag({
-            kind: "live-aircraft",
-            aircraft: ac,
-          }),
-          billboard: {
-            image: RADAR_PLANE_ICON,
-            width: 20,
-            height: 20,
-            rotation: -Cesium.Math.toRadians(ac.headingDeg),
-            disableDepthTestDistance: Number.POSITIVE_INFINITY,
-          },
-        });
-        liveAircraftEntitiesRef.current.push(entity);
-      }
-    }
-
-    viewer.scene.requestRender();
-  }, [viewerReady, showLiveRadar, liveAircraft]);
-
-  // 7. Render NOAA SIGMET airspace hazard polygons
-  useEffect(() => {
-    const viewer = viewerRef.current;
-    const Cesium = cesiumRef.current;
-    if (!viewerReady || !viewer || viewer.isDestroyed() || !Cesium) return;
-
-    for (const entity of hazardEntitiesRef.current) {
-      viewer.entities.remove(entity);
-    }
-    hazardEntitiesRef.current = [];
-
-    if (showHazards) {
-      for (const hazard of hazards) {
-        const cssColor = hazardColorHex(hazard.hazard);
-        const fill = Cesium.Color.fromCssColorString(cssColor).withAlpha(0.18);
-        const outline = Cesium.Color.fromCssColorString(cssColor).withAlpha(0.75);
-
-        for (const ring of hazard.polygons) {
-          if (ring.length < 3) continue;
-          const flatCoords: number[] = [];
-          for (const [lon, lat] of ring) {
-            flatCoords.push(lon, lat);
-          }
-
-          const entity = viewer.entities.add({
-            name: `${hazard.hazard}${hazard.fir ? ` (${hazard.fir})` : ""}`,
-            polygon: {
-              hierarchy: Cesium.Cartesian3.fromDegreesArray(flatCoords),
-              material: fill,
-              outline: true,
-              outlineColor: outline,
-              outlineWidth: 1.5,
-              height: 0,
-            },
-          });
-          hazardEntitiesRef.current.push(entity);
-        }
-      }
-    }
-
-    viewer.scene.requestRender();
-  }, [viewerReady, showHazards, hazards]);
+  }, [viewerReady, cameraMode, legs, recenterSignal]);
 
   if (webglError) {
     return (
@@ -620,7 +480,7 @@ export default function CesiumGlobe({
       ref={containerRef}
       id="cesium-globe-container"
       className="h-full w-full bg-[#040914]"
-      aria-label="Interactive 3D CesiumJS flight globe"
+      aria-label="Interactive 3D flight globe"
     />
   );
 }

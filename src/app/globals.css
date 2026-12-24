@@ -9,13 +9,12 @@ html,
 body {
   margin: 0;
   padding: 0;
-  height: 100%;
+  min-height: 100%;
   background-color: #040914;
   color: #f1f5f9;
-  overflow: hidden;
 }
 
-/* Ensure Cesium canvas fills container cleanly on mobile and desktop */
+/* Ensure Cesium canvas fills container cleanly when Globe view is open */
 .cesium-viewer,
 .cesium-viewer-cesiumWidgetContainer,
 .cesium-widget,

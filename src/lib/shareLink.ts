@@ -1,0 +1,203 @@
+import { getAirport } from "./airports";
+import { normalizeFlightIata } from "./aviationStack";
+import { isValidIsoTimestamp } from "./storage";
+import type { FlightLeg, Journey } from "./types";
+
+export type ParsedShareLink =
+  | {
+      kind: "lookup";
+      flights: string[];
+      separateTickets: boolean;
+    }
+  | {
+      kind: "manual";
+      journey: Journey;
+    };
+
+type CompactLegTuple = [
+  flightNumber: string,
+  originIata: string,
+  destinationIata: string,
+  scheduledDepartureUtc: string,
+  scheduledArrivalUtc: string,
+  departureTerminal?: string,
+  departureGate?: string,
+  arrivalTerminal?: string,
+  arrivalGate?: string,
+];
+
+interface CompactManualPayload {
+  t?: 0 | 1;
+  l: CompactLegTuple[];
+}
+
+const IATA_PATTERN = /^[A-Z]{3}$/;
+
+function toBase64Url(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(encoded: string): string | null {
+  try {
+    const padded =
+      encoded.replace(/-/g, "+").replace(/_/g, "/") +
+      "=".repeat((4 - (encoded.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Build a shareable query string for a journey.
+ * Live-looked-up trips use clean human-readable `?f1=KL1072&f2=BT342` links.
+ * Manually entered trips encode a compact validated `?trip=...` payload so sharing
+ * works even without a live API key or for future dates.
+ */
+export function buildShareQuery(journey: Journey): string {
+  const params = new URLSearchParams();
+  const isManualOnly = journey.legs.some((leg) => !leg.dataSource);
+
+  if (!isManualOnly) {
+    journey.legs.slice(0, 4).forEach((leg, idx) => {
+      const code = normalizeFlightIata(leg.flightNumber);
+      if (code) params.set(`f${idx + 1}`, code);
+    });
+    if (journey.separateTickets) {
+      params.set("sep", "1");
+    }
+    return `?${params.toString()}`;
+  }
+
+  const payload: CompactManualPayload = {
+    ...(journey.separateTickets ? { t: 1 } : {}),
+    l: journey.legs.slice(0, 4).map((leg) => [
+      leg.flightNumber,
+      leg.originIata,
+      leg.destinationIata,
+      leg.scheduledDepartureUtc,
+      leg.scheduledArrivalUtc,
+      leg.departureTerminal !== "Terminal TBD" ? leg.departureTerminal : undefined,
+      leg.departureGate !== "TBD" ? leg.departureGate : undefined,
+      leg.arrivalTerminal !== "Terminal TBD" ? leg.arrivalTerminal : undefined,
+      leg.arrivalGate !== "TBD" ? leg.arrivalGate : undefined,
+    ]),
+  };
+
+  params.set("trip", toBase64Url(JSON.stringify(payload)));
+  return `?${params.toString()}`;
+}
+
+export function parseShareParams(searchParams: URLSearchParams): ParsedShareLink | null {
+  const tripParam = searchParams.get("trip");
+  if (tripParam && tripParam.length <= 2000) {
+    const decoded = fromBase64Url(tripParam);
+    if (!decoded) return null;
+    try {
+      const parsed = JSON.parse(decoded) as CompactManualPayload;
+      if (!parsed || !Array.isArray(parsed.l) || parsed.l.length === 0) return null;
+
+      const legs: FlightLeg[] = [];
+      for (let i = 0; i < Math.min(4, parsed.l.length); i++) {
+        const tuple = parsed.l[i];
+        if (!Array.isArray(tuple) || tuple.length < 5) continue;
+        const [rawFlight, rawOrigin, rawDest, rawDep, rawArr, depTerm, depGate, arrTerm, arrGate] =
+          tuple;
+        const flightNumber =
+          typeof rawFlight === "string" ? normalizeFlightIata(rawFlight) : null;
+        const originIata =
+          typeof rawOrigin === "string" ? rawOrigin.trim().toUpperCase() : "";
+        const destinationIata =
+          typeof rawDest === "string" ? rawDest.trim().toUpperCase() : "";
+        if (
+          !flightNumber ||
+          !IATA_PATTERN.test(originIata) ||
+          !IATA_PATTERN.test(destinationIata) ||
+          !isValidIsoTimestamp(rawDep) ||
+          !isValidIsoTimestamp(rawArr)
+        ) {
+          continue;
+        }
+        const originAirport = getAirport(originIata);
+        const destinationAirport = getAirport(destinationIata);
+
+        legs.push({
+          id: `shared-${flightNumber}-${i}`,
+          flightNumber,
+          callsign: flightNumber,
+          airline: "Shared flight",
+          aircraft: "Aircraft TBD",
+          registration: "N/A",
+          originIata,
+          destinationIata,
+          originTimezone: originAirport?.timezone,
+          destinationTimezone: destinationAirport?.timezone,
+          originAirport,
+          destinationAirport,
+          scheduledDepartureUtc: new Date(rawDep).toISOString(),
+          scheduledArrivalUtc: new Date(rawArr).toISOString(),
+          departureTerminal:
+            typeof depTerm === "string" && depTerm.trim() ? depTerm.trim() : "Terminal TBD",
+          departureGate:
+            typeof depGate === "string" && depGate.trim() ? depGate.trim().toUpperCase() : "TBD",
+          arrivalTerminal:
+            typeof arrTerm === "string" && arrTerm.trim() ? arrTerm.trim() : "Terminal TBD",
+          arrivalGate:
+            typeof arrGate === "string" && arrGate.trim() ? arrGate.trim().toUpperCase() : "TBD",
+          status: "scheduled",
+          delayMinutes: 0,
+          cruiseAltitudeFt: 35000,
+          cruiseSpeedKts: 440,
+        });
+      }
+
+      if (legs.length === 0) return null;
+      const routeCodes = [legs[0].originIata, ...legs.map((l) => l.destinationIata)];
+      return {
+        kind: "manual",
+        journey: {
+          id: `shared-${Date.now()}`,
+          travelerName: "Shared",
+          title: routeCodes.join(" → "),
+          subtitle: routeCodes.join(" → "),
+          separateTickets: parsed.t === 1,
+          legs,
+        },
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  const flights: string[] = [];
+  for (let i = 1; i <= 4; i++) {
+    const raw = searchParams.get(`f${i}`);
+    if (!raw) continue;
+    const normalized = normalizeFlightIata(raw);
+    if (normalized) flights.push(normalized);
+  }
+  if (flights.length === 0) {
+    const listParam = searchParams.get("flights");
+    if (listParam) {
+      for (const part of listParam.split(",").slice(0, 4)) {
+        const normalized = normalizeFlightIata(part);
+        if (normalized) flights.push(normalized);
+      }
+    }
+  }
+
+  if (flights.length === 0) return null;
+
+  return {
+    kind: "lookup",
+    flights,
+    separateTickets: searchParams.get("sep") === "1",
+  };
+}

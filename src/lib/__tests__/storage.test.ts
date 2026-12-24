@@ -58,4 +58,21 @@ describe("storage sanitization", () => {
     expect(sanitizeSavedJourneys({})).toEqual([]);
     expect(sanitizeSavedJourneys("corrupt")).toEqual([]);
   });
+
+  it("preserves separateTickets boolean safely", () => {
+    const baseLeg = {
+      id: "l-1",
+      flightNumber: "KL1072",
+      originIata: "MAN",
+      destinationIata: "AMS",
+      scheduledDepartureUtc: "2026-12-24T06:00:00.000Z",
+      scheduledArrivalUtc: "2026-12-24T07:20:00.000Z",
+    };
+    const [separate, single] = sanitizeSavedJourneys([
+      { id: "j-sep", separateTickets: true, legs: [baseLeg] },
+      { id: "j-sgl", separateTickets: "yes", legs: [baseLeg] },
+    ]);
+    expect(separate.separateTickets).toBe(true);
+    expect(single.separateTickets).toBe(false);
+  });
 });

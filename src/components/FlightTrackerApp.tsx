@@ -1,52 +1,60 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Camera,
   ChevronDown,
   ChevronUp,
   CloudRain,
-  Compass,
   Crosshair,
   Globe,
+  ListChecks,
   Map as MapIcon,
   Pause,
   Plane,
   Play,
-  Radar,
-  Route,
-  ShieldAlert,
-  SlidersHorizontal,
+  RefreshCw,
   X,
 } from "lucide-react";
 import { resolveAirport } from "@/lib/airports";
 import {
   assessConnections,
   computeJourneyLegs,
+  formatMinutesCompact,
   getWorstConnectionRisk,
 } from "@/lib/connectionRisk";
 import { computeLegTelemetry } from "@/lib/flightMath";
+import { buildShareQuery, parseShareParams } from "@/lib/shareLink";
 import { sanitizeSavedJourneys } from "@/lib/storage";
 import type {
   AircraftEnrichment,
   Airport,
-  AirportDisruption,
   AirportWeather,
-  AirspaceHazard,
+  ConnectionRiskLevel,
   FlightLeg,
   HealthStatus,
+  InboundAircraftStatus,
   Journey,
-  LiveAircraft,
   RadarFrame,
 } from "@/lib/types";
-import CesiumGlobe, { type CameraMode } from "./CesiumGlobe";
+import AircraftDetailsCard from "./AircraftDetailsCard";
+import type { CameraMode } from "./CesiumGlobe";
 import CustomJourneyModal from "./CustomJourneyModal";
 import ErrorBoundary from "./ErrorBoundary";
 import JourneyPanel from "./JourneyPanel";
-import TelemetryDock from "./TelemetryDock";
 
-type MobileTab = "journey" | "telemetry";
-type SheetHeight = "collapsed" | "half" | "expanded";
+const CesiumGlobe = dynamic(() => import("./CesiumGlobe"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-full w-full items-center justify-center bg-[#040914] text-sm text-slate-400">
+      Loading 3D globe…
+    </div>
+  ),
+});
+
+type ViewMode = "journey" | "globe";
 
 interface StatusBanner {
   tone: "info" | "warning" | "error";
@@ -54,59 +62,188 @@ interface StatusBanner {
 }
 
 const STORAGE_KEY = "aeroflight3d.journeys.v1";
+const CHECKLIST_STORAGE_KEY = "manplq.transferChecks.v1";
+const NM_TO_MILES = 1.15078;
+
+const RISK_PILL: Record<ConnectionRiskLevel, string> = {
+  safe: "border-emerald-500/35 bg-emerald-500/15 text-emerald-300",
+  tight: "border-amber-500/35 bg-amber-500/15 text-amber-300",
+  at_risk: "border-orange-500/40 bg-orange-500/20 text-orange-300",
+  missed: "border-rose-500/40 bg-rose-500/20 text-rose-300",
+  cancelled: "border-rose-500/45 bg-rose-500/25 text-rose-200",
+};
+
+function formatClock(now: Date, timeZone: string): string {
+  try {
+    return now.toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone,
+    });
+  } catch {
+    return now.toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "UTC",
+    });
+  }
+}
 
 export default function FlightTrackerApp() {
   const [journeys, setJourneys] = useState<Journey[]>([]);
   const [selectedJourneyId, setSelectedJourneyId] = useState<string | null>(null);
   const [activeLegId, setActiveLegId] = useState<string>("");
+  const [checkedStepsByConnection, setCheckedStepsByConnection] = useState<
+    Record<string, string[]>
+  >({});
   const [isRefreshing, setIsRefreshing] = useState(false);
   const hasHydratedRef = useRef(false);
 
-  // Map & Layer Controls
+  // View & optional Globe controls (Journey is the fast default)
+  const [viewMode, setViewMode] = useState<ViewMode>("journey");
   const [cameraMode, setCameraMode] = useState<CameraMode>("globe");
   const [recenterSignal, setRecenterSignal] = useState(0);
-  const [showWeatherRadar, setShowWeatherRadar] = useState(true);
-  const [showHazards, setShowHazards] = useState(false);
+  const [showWeatherRadar, setShowWeatherRadar] = useState(false);
   const [showAirports, setShowAirports] = useState(true);
-  const [showLiveRadar, setShowLiveRadar] = useState(false);
+  const [showGlobeAircraft, setShowGlobeAircraft] = useState(false);
+
+  // Modal state
   const [showCustomModal, setShowCustomModal] = useState(false);
+  const [modalPresetId, setModalPresetId] = useState<string | null>(null);
 
-  // Mobile Sheet Controls
-  const [mobileTab, setMobileTab] = useState<MobileTab>("journey");
-  const [sheetHeight, setSheetHeight] = useState<SheetHeight>("half");
-
-  // Live API Data & Explicit Status Feedback
+  // Live API data
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [weatherList, setWeatherList] = useState<AirportWeather[]>([]);
   const [weatherError, setWeatherError] = useState<string | null>(null);
   const [radarFrames, setRadarFrames] = useState<RadarFrame[]>([]);
   const [radarFrameIndex, setRadarFrameIndex] = useState(0);
   const [isRadarPlaying, setIsRadarPlaying] = useState(false);
-  const [hazards, setHazards] = useState<AirspaceHazard[]>([]);
-  const [disruptions, setDisruptions] = useState<AirportDisruption[]>([]);
-  const [enrichmentCache, setEnrichmentCache] = useState<Record<string, AircraftEnrichment | null>>({});
-  const [enrichmentLoadingKey, setEnrichmentLoadingKey] = useState<string | null>(null);
-  const [liveAircraft, setLiveAircraft] = useState<LiveAircraft[]>([]);
-  const [selectedLiveAircraft, setSelectedLiveAircraft] =
-    useState<LiveAircraft | null>(null);
-  const [liveStatusNote, setLiveStatusNote] = useState<string | null>(null);
+  const [enrichmentCache, setEnrichmentCache] = useState<
+    Record<string, AircraftEnrichment | null>
+  >({});
+  const [enrichmentLoadingKey, setEnrichmentLoadingKey] = useState<string | null>(
+    null
+  );
+  const [inboundByLegId, setInboundByLegId] = useState<
+    Record<string, InboundAircraftStatus | undefined>
+  >({});
+  const [inboundLoadingLegIds, setInboundLoadingLegIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [inboundRefreshSignal, setInboundRefreshSignal] = useState(0);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [initialLookupFlights, setInitialLookupFlights] = useState<
+    [string, string] | undefined
+  >(undefined);
   const [banner, setBanner] = useState<StatusBanner | null>(null);
   const [mapWarning, setMapWarning] = useState<string | null>(null);
-  const [utcClock, setUtcClock] = useState("");
+  const [ukClock, setUkClock] = useState("");
+  const [ltClock, setLtClock] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const lastNowUpdateRef = useRef(0);
 
-  // 1. Load & sanitize saved live journeys from localStorage AFTER mount
+  // 1. Load share link (if present) or saved journeys + checklist ticks after mount
   useEffect(() => {
     let cancelled = false;
-    Promise.resolve().then(() => {
+    Promise.resolve().then(async () => {
       if (cancelled) return;
       try {
+        const rawChecks = window.localStorage.getItem(CHECKLIST_STORAGE_KEY);
+        if (rawChecks) {
+          const parsedChecks = JSON.parse(rawChecks) as unknown;
+          if (
+            parsedChecks &&
+            typeof parsedChecks === "object" &&
+            !Array.isArray(parsedChecks)
+          ) {
+            const safeChecks: Record<string, string[]> = {};
+            for (const [key, val] of Object.entries(parsedChecks)) {
+              if (Array.isArray(val)) {
+                safeChecks[key] = val.filter((v): v is string => typeof v === "string");
+              }
+            }
+            setCheckedStepsByConnection(safeChecks);
+          }
+        }
+
+        const shared = parseShareParams(new URLSearchParams(window.location.search));
+        if (shared?.kind === "manual") {
+          setJourneys([shared.journey]);
+          setSelectedJourneyId(shared.journey.id);
+          setActiveLegId(shared.journey.legs[0]?.id ?? "");
+          setBanner({
+            tone: "info",
+            message: `Loaded shared trip: ${shared.journey.subtitle}.`,
+          });
+          return;
+        }
+
+        if (shared?.kind === "lookup") {
+          setInitialLookupFlights([
+            shared.flights[0] ?? "",
+            shared.flights[1] ?? "",
+          ]);
+          const results = await Promise.all(
+            shared.flights.map(async (code, idx) => {
+              try {
+                const res = await fetch(
+                  `/api/flights?flight=${encodeURIComponent(code)}`
+                );
+                const data = (await res.json().catch(() => ({}))) as {
+                  leg?: FlightLeg;
+                  error?: string;
+                };
+                if (!res.ok || !data.leg) {
+                  return { ok: false as const, code, error: data.error ?? `HTTP ${res.status}` };
+                }
+                return {
+                  ok: true as const,
+                  leg: { ...data.leg, id: `${data.leg.flightNumber}-${Date.now()}-${idx}` },
+                };
+              } catch {
+                return { ok: false as const, code, error: "network error" };
+              }
+            })
+          );
+          if (cancelled) return;
+
+          const failures = results.filter((r) => !r.ok);
+          if (failures.length === 0) {
+            const legs = results
+              .filter((r): r is Extract<typeof r, { ok: true }> => r.ok)
+              .map((r) => r.leg)
+              .sort(
+                (a, b) =>
+                  new Date(a.scheduledDepartureUtc).getTime() -
+                  new Date(b.scheduledDepartureUtc).getTime()
+              );
+            const routeCodes = [legs[0].originIata, ...legs.map((l) => l.destinationIata)];
+            const sharedJourney: Journey = {
+              id: `shared-${Date.now()}`,
+              travelerName: routeCodes.join(" → "),
+              title: routeCodes.join(" → "),
+              subtitle: legs.map((l) => l.flightNumber).join(" · "),
+              separateTickets: shared.separateTickets,
+              legs,
+            };
+            setJourneys([sharedJourney]);
+            setSelectedJourneyId(sharedJourney.id);
+            setActiveLegId(legs[0]?.id ?? "");
+            return;
+          }
+
+          setBanner({
+            tone: "warning",
+            message: `Could not load shared flight(s) automatically — ${failures
+              .map((f) => `${f.code}: ${f.error}`)
+              .join(" | ")}`,
+          });
+        }
+
         const raw = window.localStorage.getItem(STORAGE_KEY);
         if (raw) {
-          const parsed = JSON.parse(raw) as unknown;
-          const sanitized = sanitizeSavedJourneys(parsed);
-          if (sanitized.length > 0) {
+          const sanitized = sanitizeSavedJourneys(JSON.parse(raw) as unknown);
+          if (sanitized.length > 0 && !shared) {
             setJourneys(sanitized);
             setSelectedJourneyId(sanitized[0].id);
             setActiveLegId(sanitized[0].legs[0]?.id ?? "");
@@ -126,7 +263,7 @@ export default function FlightTrackerApp() {
     };
   }, []);
 
-  // 2. Persist journeys only AFTER initial hydration so mount never wipes localStorage
+  // 2. Persist journeys & checklist ticks after hydration
   useEffect(() => {
     if (!hasHydratedRef.current) return;
     try {
@@ -136,43 +273,47 @@ export default function FlightTrackerApp() {
     }
   }, [journeys]);
 
-  // 3. Check server-side integration health (boolean flags only, zero secrets)
+  useEffect(() => {
+    if (!hasHydratedRef.current) return;
+    try {
+      window.localStorage.setItem(
+        CHECKLIST_STORAGE_KEY,
+        JSON.stringify(checkedStepsByConnection)
+      );
+    } catch {
+      // Storage quota or private browsing restriction
+    }
+  }, [checkedStepsByConnection]);
+
+  // 3. Check server-side integration health (booleans only)
   useEffect(() => {
     let cancelled = false;
     fetch("/api/health")
       .then((res) => (res.ok ? res.json() : null))
       .then((data: HealthStatus | null) => {
-        if (!cancelled && data) {
-          setHealth(data);
-        }
+        if (!cancelled && data) setHealth(data);
       })
       .catch(() => {
-        // Non-fatal; individual endpoints will report explicit errors if unreachable
+        // Individual endpoints report explicit errors if unreachable
       });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // 4. Live UTC clock + throttled-tab-safe minute refresh of real-time progress
+  // 4. Local clocks for Manchester (UK) & Palanga (LT) + 1-min progress refresh
   useEffect(() => {
     const updateClock = () => {
       const now = new Date();
-      setUtcClock(
-        now.toLocaleTimeString("en-GB", {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-          timeZone: "UTC",
-        }) + " UTC"
-      );
+      setUkClock(formatClock(now, "Europe/London"));
+      setLtClock(formatClock(now, "Europe/Vilnius"));
       if (now.getTime() - lastNowUpdateRef.current >= 60_000) {
         lastNowUpdateRef.current = now.getTime();
         setNowMs(now.getTime());
       }
     };
     updateClock();
-    const id = setInterval(updateClock, 1000);
+    const id = setInterval(updateClock, 15_000);
     return () => clearInterval(id);
   }, []);
 
@@ -218,7 +359,7 @@ export default function FlightTrackerApp() {
         );
       })
       .catch(() => {
-        // Handled by per-leg missing coordinates indicator
+        // Non-fatal
       });
 
     return () => {
@@ -235,13 +376,16 @@ export default function FlightTrackerApp() {
     }
   }, [currentJourney, nowMs]);
 
+  const isSeparateTickets = Boolean(currentJourney?.separateTickets);
   const connections = useMemo(() => {
     try {
-      return assessConnections(computedLegs);
+      return assessConnections(computedLegs, {
+        separateTickets: isSeparateTickets,
+      });
     } catch {
       return [];
     }
-  }, [computedLegs]);
+  }, [computedLegs, isSeparateTickets]);
 
   const worstRisk = useMemo(
     () => getWorstConnectionRisk(connections),
@@ -258,7 +402,6 @@ export default function FlightTrackerApp() {
     const origin = resolveAirport(activeLeg.originIata, activeLeg);
     const dest = resolveAirport(activeLeg.destinationIata, activeLeg);
     if (!origin || !dest) return null;
-
     return computeLegTelemetry(activeLeg, origin, dest, activeLeg.progress);
   }, [activeLeg]);
 
@@ -274,11 +417,9 @@ export default function FlightTrackerApp() {
     return Array.from(icaos).slice(0, 10);
   }, [currentJourney]);
 
-  // 5. Fetch live NOAA METAR weather for airports in the active journey
+  // 5. Fetch plain-English weather for airports in the active trip
   useEffect(() => {
-    if (journeyAirportIcaos.length === 0) {
-      return;
-    }
+    if (journeyAirportIcaos.length === 0) return;
 
     let cancelled = false;
     fetch(`/api/weather?ids=${encodeURIComponent(journeyAirportIcaos.join(","))}`)
@@ -296,14 +437,14 @@ export default function FlightTrackerApp() {
         setWeatherList(Array.isArray(data.weather) ? data.weather : []);
         setWeatherError(
           Array.isArray(data.weather) && data.weather.length === 0
-            ? "No recent NOAA METAR reports available for these airports."
+            ? "No recent weather reports available for these airports."
             : null
         );
       })
       .catch(() => {
         if (!cancelled) {
           setWeatherList([]);
-          setWeatherError("Network error while loading live NOAA METAR weather.");
+          setWeatherError("Network error while loading airport weather.");
         }
       });
 
@@ -312,32 +453,38 @@ export default function FlightTrackerApp() {
     };
   }, [journeyAirportIcaos]);
 
-  // 6. Fetch RainViewer live radar frames (up to 12 past frames for animation)
+  // 6. Lazy-fetch RainViewer precipitation radar frames only when Globe radar is enabled
   useEffect(() => {
+    if (viewMode !== "globe" || !showWeatherRadar || radarFrames.length > 0) {
+      return;
+    }
+
     let cancelled = false;
     fetch("/api/radar")
       .then((res) => res.json())
-      .then((data: { frame?: RadarFrame | null; frames?: RadarFrame[]; warning?: string }) => {
-        if (cancelled) return;
-        const list =
-          Array.isArray(data.frames) && data.frames.length > 0
-            ? data.frames
-            : data.frame
-              ? [data.frame]
-              : [];
-        if (list.length > 0) {
-          setRadarFrames(list);
-          setRadarFrameIndex(list.length - 1);
-        } else if (data.warning) {
-          setBanner((prev) => prev ?? { tone: "warning", message: data.warning! });
+      .then(
+        (data: { frame?: RadarFrame | null; frames?: RadarFrame[]; warning?: string }) => {
+          if (cancelled) return;
+          const list =
+            Array.isArray(data.frames) && data.frames.length > 0
+              ? data.frames
+              : data.frame
+                ? [data.frame]
+                : [];
+          if (list.length > 0) {
+            setRadarFrames(list);
+            setRadarFrameIndex(list.length - 1);
+          } else if (data.warning) {
+            setBanner((prev) => prev ?? { tone: "warning", message: data.warning! });
+          }
         }
-      })
+      )
       .catch(() => {
         if (!cancelled) {
           setBanner((prev) =>
             prev ?? {
               tone: "warning",
-              message: "Live RainViewer precipitation radar could not be loaded.",
+              message: "Rain radar could not be loaded right now.",
             }
           );
         }
@@ -345,104 +492,46 @@ export default function FlightTrackerApp() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [viewMode, showWeatherRadar, radarFrames.length]);
 
-  // 6b. Cycle RainViewer frames while playback is enabled
   useEffect(() => {
-    if (!isRadarPlaying || !showWeatherRadar || radarFrames.length < 2) {
+    if (!isRadarPlaying || !showWeatherRadar || viewMode !== "globe" || radarFrames.length < 2) {
       return;
     }
     const id = setInterval(() => {
       setRadarFrameIndex((prev) => (prev + 1) % radarFrames.length);
     }, 1500);
     return () => clearInterval(id);
-  }, [isRadarPlaying, showWeatherRadar, radarFrames.length]);
+  }, [isRadarPlaying, showWeatherRadar, viewMode, radarFrames.length]);
 
-  const activeRadarFrame = radarFrames[radarFrameIndex] ?? radarFrames[radarFrames.length - 1] ?? null;
+  const activeRadarFrame =
+    radarFrames[radarFrameIndex] ?? radarFrames[radarFrames.length - 1] ?? null;
 
-  // 6c. Fetch global NOAA SIGMET airspace hazards when layer is enabled
-  useEffect(() => {
-    if (!showHazards) return;
-    let cancelled = false;
-    fetch("/api/hazards")
-      .then((res) => res.json())
-      .then((data: { hazards?: AirspaceHazard[]; warning?: string }) => {
-        if (cancelled) return;
-        setHazards(Array.isArray(data.hazards) ? data.hazards : []);
-        if (data.warning) {
-          setBanner((prev) => prev ?? { tone: "warning", message: data.warning! });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setBanner((prev) =>
-            prev ?? {
-              tone: "warning",
-              message: "NOAA SIGMET airspace hazards could not be loaded.",
-            }
-          );
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [showHazards]);
+  // 7. Fetch aircraft photo & airframe details for the active leg
+  const getLegEnrichmentKey = useCallback((leg: FlightLeg): string | null => {
+    const hex = leg.icao24?.trim().toUpperCase() || leg.livePosition?.icao24 || undefined;
+    const reg =
+      leg.registration && leg.registration !== "N/A"
+        ? leg.registration.trim().toUpperCase()
+        : undefined;
+    const callsign = leg.callsign?.trim().toUpperCase() || undefined;
+    if (!hex && !reg && !callsign) return null;
+    return `leg:${hex ?? ""}|${reg ?? ""}|${callsign ?? ""}`;
+  }, []);
 
-  // 6d. Fetch live FAA NAS Status disruptions for airports in the active journey
-  const journeyAirportIatas = useMemo(() => {
-    if (!currentJourney) return [];
-    const set = new Set<string>();
-    for (const leg of currentJourney.legs) {
-      if (leg.originIata) set.add(leg.originIata);
-      if (leg.destinationIata) set.add(leg.destinationIata);
-    }
-    return Array.from(set).slice(0, 12);
-  }, [currentJourney]);
+  const activeEnrichmentKey = activeLeg ? getLegEnrichmentKey(activeLeg) : null;
 
   useEffect(() => {
-    if (journeyAirportIatas.length === 0) return;
-    let cancelled = false;
-    fetch(`/api/disruptions?codes=${encodeURIComponent(journeyAirportIatas.join(","))}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { disruptions?: AirportDisruption[] } | null) => {
-        if (cancelled) return;
-        setDisruptions(Array.isArray(data?.disruptions) ? data.disruptions : []);
-      })
-      .catch(() => {
-        // Non-fatal; journey tracker continues cleanly without FAA feed
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [journeyAirportIatas]);
+    if (!activeLeg || !activeEnrichmentKey) return;
+    if (activeEnrichmentKey in enrichmentCache) return;
 
-  // 6e. Fetch Planespotters.net photo + adsbdb metadata for selected aircraft or active leg
-  const enrichmentTarget = useMemo(() => {
-    if (selectedLiveAircraft) {
-      const hex = selectedLiveAircraft.icao24?.trim().toUpperCase() || undefined;
-      const callsign = selectedLiveAircraft.callsign?.trim().toUpperCase() || undefined;
-      const reg = selectedLiveAircraft.registration?.trim().toUpperCase() || undefined;
-      const key = `live:${hex ?? ""}|${reg ?? ""}|${callsign ?? ""}`;
-      return { key, hex, reg, callsign };
-    }
-    if (activeLeg) {
-      const hex = activeLeg.icao24?.trim().toUpperCase() || activeLeg.livePosition?.icao24 || undefined;
-      const reg =
-        activeLeg.registration && activeLeg.registration !== "N/A"
-          ? activeLeg.registration.trim().toUpperCase()
-          : undefined;
-      const callsign = activeLeg.callsign?.trim().toUpperCase() || undefined;
-      if (!hex && !reg && !callsign) return null;
-      const key = `leg:${hex ?? ""}|${reg ?? ""}|${callsign ?? ""}`;
-      return { key, hex, reg, callsign };
-    }
-    return null;
-  }, [selectedLiveAircraft, activeLeg]);
-
-  useEffect(() => {
-    if (!enrichmentTarget) return;
-    const { key, hex, reg, callsign } = enrichmentTarget;
-    if (key in enrichmentCache) return;
+    const hex =
+      activeLeg.icao24?.trim().toUpperCase() || activeLeg.livePosition?.icao24 || undefined;
+    const reg =
+      activeLeg.registration && activeLeg.registration !== "N/A"
+        ? activeLeg.registration.trim().toUpperCase()
+        : undefined;
+    const callsign = activeLeg.callsign?.trim().toUpperCase() || undefined;
 
     const query = new URLSearchParams();
     if (hex) query.set("hex", hex);
@@ -453,94 +542,172 @@ export default function FlightTrackerApp() {
     let cancelled = false;
     Promise.resolve()
       .then(() => {
-        if (!cancelled) setEnrichmentLoadingKey(key);
+        if (!cancelled) setEnrichmentLoadingKey(activeEnrichmentKey);
         return fetch(`/api/aircraft?${query.toString()}`);
       })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { enrichment?: AircraftEnrichment | null } | null) => {
         if (cancelled) return;
-        setEnrichmentCache((prev) => ({ ...prev, [key]: data?.enrichment ?? null }));
+        setEnrichmentCache((prev) => ({
+          ...prev,
+          [activeEnrichmentKey]: data?.enrichment ?? null,
+        }));
       })
       .catch(() => {
         if (!cancelled) {
-          setEnrichmentCache((prev) => ({ ...prev, [key]: null }));
+          setEnrichmentCache((prev) => ({ ...prev, [activeEnrichmentKey]: null }));
         }
       })
       .finally(() => {
         if (!cancelled) {
-          setEnrichmentLoadingKey((prev) => (prev === key ? null : prev));
+          setEnrichmentLoadingKey((prev) =>
+            prev === activeEnrichmentKey ? null : prev
+          );
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [enrichmentTarget, enrichmentCache]);
+  }, [activeLeg, activeEnrichmentKey, enrichmentCache]);
 
-  const activeEnrichment = enrichmentTarget ? (enrichmentCache[enrichmentTarget.key] ?? null) : null;
-  const activeEnrichmentLoading = enrichmentTarget
-    ? enrichmentLoadingKey === enrichmentTarget.key
-    : false;
-
-  // 7. Fetch OpenSky live ADS-B aircraft when enabled
-  useEffect(() => {
-    if (!showLiveRadar) {
-      return;
+  const enrichmentByLegId = useMemo(() => {
+    const map: Record<string, AircraftEnrichment | null> = {};
+    for (const leg of computedLegs) {
+      const key = getLegEnrichmentKey(leg);
+      map[leg.id] = key ? (enrichmentCache[key] ?? null) : null;
     }
+    return map;
+  }, [computedLegs, getLegEnrichmentKey, enrichmentCache]);
+
+  const enrichmentLoadingLegId =
+    activeLeg && activeEnrichmentKey && enrichmentLoadingKey === activeEnrichmentKey
+      ? activeLeg.id
+      : null;
+
+  const activeEnrichment = activeLeg ? (enrichmentByLegId[activeLeg.id] ?? null) : null;
+
+  // 8. Check whether the physical aircraft for each pre-departure leg has arrived
+  const inboundLegTargets = useMemo(
+    () =>
+      computedLegs
+        .filter(
+          (leg) =>
+            leg.status === "scheduled" ||
+            leg.status === "boarding" ||
+            leg.status === "delayed"
+        )
+        .map((leg) => ({
+          id: leg.id,
+          originIata: leg.originIata,
+          reg:
+            leg.registration && leg.registration !== "N/A"
+              ? leg.registration
+              : "",
+          hex: leg.icao24 || leg.livePosition?.icao24 || "",
+          callsign: leg.callsign || "",
+        })),
+    [computedLegs]
+  );
+
+  const inboundTargetsKey = useMemo(
+    () =>
+      inboundLegTargets
+        .map((t) => `${t.id}:${t.originIata}:${t.reg}:${t.hex}`)
+        .join("|"),
+    [inboundLegTargets]
+  );
+
+  useEffect(() => {
+    if (inboundLegTargets.length === 0) return;
 
     let cancelled = false;
-    async function loadOpenSky() {
+    Promise.resolve().then(async () => {
+      if (cancelled) return;
+      setInboundLoadingLegIds(new Set(inboundLegTargets.map((t) => t.id)));
+
+      const updates = await Promise.all(
+        inboundLegTargets.map(async (target) => {
+          const query = new URLSearchParams({ origin: target.originIata });
+          if (target.reg) query.set("reg", target.reg);
+          if (target.hex) query.set("hex", target.hex);
+          if (target.callsign) query.set("callsign", target.callsign);
+
+          try {
+            const res = await fetch(`/api/inbound?${query.toString()}`);
+            const data = (await res.json().catch(() => ({}))) as {
+              inbound?: InboundAircraftStatus;
+            };
+            return { id: target.id, status: res.ok ? data.inbound : undefined };
+          } catch {
+            return { id: target.id, status: undefined };
+          }
+        })
+      );
+
+      if (cancelled) return;
+      setInboundByLegId((prev) => {
+        const next = { ...prev };
+        for (const item of updates) {
+          if (item.status) next[item.id] = item.status;
+        }
+        return next;
+      });
+      setInboundLoadingLegIds(new Set());
+    });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inboundTargetsKey, inboundRefreshSignal]);
+
+  const handleShareJourney = useCallback(async () => {
+    if (!currentJourney) return;
+    const shareUrl = `${window.location.origin}${window.location.pathname}${buildShareQuery(
+      currentJourney
+    )}`;
+
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
-        const res = await fetch("/api/opensky?lamin=36&lamax=56&lomin=-12&lomax=12");
-        const data = (await res.json().catch(() => ({}))) as {
-          aircraft?: LiveAircraft[];
-          warning?: string;
-        };
-        if (cancelled) return;
-        const list = Array.isArray(data.aircraft) ? data.aircraft : [];
-        setLiveAircraft(list);
-        setLiveStatusNote(
-          data.warning ??
-            (list.length
-              ? `Live ADS-B: ${list.length} aircraft tracked`
-              : "No live ADS-B targets in sector")
-        );
-      } catch {
-        if (!cancelled) {
-          setLiveStatusNote("Unable to reach OpenSky ADS-B feed.");
+        await navigator.share({
+          title: `Flight tracker: ${currentJourney.title}`,
+          text: `Live flight & transfer details for ${currentJourney.title} (${currentJourney.subtitle})`,
+          url: shareUrl,
+        });
+        return;
+      } catch (err) {
+        // Ignore user cancel; fall through to clipboard otherwise
+        if (err instanceof Error && err.name === "AbortError") {
+          return;
         }
       }
     }
 
-    loadOpenSky();
-    const interval = setInterval(loadOpenSky, 20_000);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [showLiveRadar]);
-
-  const handleToggleLiveRadar = useCallback(() => {
-    setShowLiveRadar((prev) => {
-      const next = !prev;
-      if (!next) {
-        setLiveAircraft([]);
-        setSelectedLiveAircraft(null);
-        setLiveStatusNote(null);
-      }
-      return next;
-    });
-  }, []);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setShareCopied(true);
+      setBanner({
+        tone: "info",
+        message: "Share link copied — send it to anyone to open these flight details.",
+      });
+      setTimeout(() => setShareCopied(false), 2500);
+    } catch {
+      setBanner({
+        tone: "warning",
+        message: `Copy this share link: ${shareUrl}`,
+      });
+    }
+  }, [currentJourney]);
 
   const handleSelectJourney = useCallback(
     (journeyId: string) => {
       setSelectedJourneyId(journeyId);
       const found = journeys.find((j) => j.id === journeyId);
       setActiveLegId(found?.legs[0]?.id ?? "");
-      setSelectedLiveAircraft(null);
       setWeatherList([]);
       setWeatherError(null);
-      setDisruptions([]);
+      setInboundByLegId({});
       setBanner(null);
     },
     [journeys]
@@ -552,7 +719,7 @@ export default function FlightTrackerApp() {
     setActiveLegId(journey.legs[0]?.id ?? "");
     setWeatherList([]);
     setWeatherError(null);
-    setDisruptions([]);
+    setInboundByLegId({});
     setBanner(null);
   }, []);
 
@@ -565,10 +732,36 @@ export default function FlightTrackerApp() {
       if (!next) {
         setWeatherList([]);
         setWeatherError(null);
-        setDisruptions([]);
+        setInboundByLegId({});
       }
       return remaining;
     });
+  }, []);
+
+  const handleToggleSeparateTickets = useCallback(
+    (journeyId: string, separateTickets: boolean) => {
+      setJourneys((prev) =>
+        prev.map((j) => (j.id === journeyId ? { ...j, separateTickets } : j))
+      );
+    },
+    []
+  );
+
+  const handleToggleChecklistStep = useCallback(
+    (connectionKey: string, stepId: string) => {
+      setCheckedStepsByConnection((prev) => {
+        const current = new Set(prev[connectionKey] ?? []);
+        if (current.has(stepId)) current.delete(stepId);
+        else current.add(stepId);
+        return { ...prev, [connectionKey]: Array.from(current) };
+      });
+    },
+    []
+  );
+
+  const handleOpenAddModal = useCallback((presetId?: string | null) => {
+    setModalPresetId(presetId ?? null);
+    setShowCustomModal(true);
   }, []);
 
   const handleRefreshJourney = useCallback(async () => {
@@ -598,7 +791,9 @@ export default function FlightTrackerApp() {
             if (res.ok && data.leg) {
               updatedCount += 1;
               if (data.source?.startsWith("airlabs")) sourcesUsed.add("AirLabs");
-              else if (data.source?.startsWith("aviationstack")) sourcesUsed.add("AviationStack");
+              else if (data.source?.startsWith("aviationstack")) {
+                sourcesUsed.add("AviationStack");
+              }
               if (data.livePositionSource === "adsb.lol") sourcesUsed.add("ADSB.lol");
               if (data.warning) warnings.push(`${leg.flightNumber}: ${data.warning}`);
               return { ...data.leg, id: leg.id };
@@ -619,6 +814,7 @@ export default function FlightTrackerApp() {
         )
       );
       setNowMs(Date.now());
+      setInboundRefreshSignal((n) => n + 1);
 
       if (failures.length > 0) {
         setBanner({
@@ -635,7 +831,7 @@ export default function FlightTrackerApp() {
           sourcesUsed.size > 0 ? Array.from(sourcesUsed).join(" + ") : "live feed";
         setBanner({
           tone: "info",
-          message: `Updated ${updatedCount}/${currentJourney.legs.length} flight leg(s) via ${providerLabel}.`,
+          message: `Updated ${updatedCount}/${currentJourney.legs.length} flight(s) via ${providerLabel}.`,
         });
       }
     } finally {
@@ -643,244 +839,133 @@ export default function FlightTrackerApp() {
     }
   }, [currentJourney]);
 
-  const cycleSheetHeight = () => {
-    setSheetHeight((prev) =>
-      prev === "collapsed" ? "half" : prev === "half" ? "expanded" : "collapsed"
-    );
-  };
+  const activeBanner =
+    banner ??
+    (viewMode === "globe" && mapWarning
+      ? { tone: "warning" as const, message: mapWarning }
+      : null);
 
-  const activeBanner = banner ?? (mapWarning ? { tone: "warning" as const, message: mapWarning } : null);
   const flightsConfigured = health
     ? health.aviationStackConfigured || health.airLabsConfigured
     : true;
 
+  const isGlobeView = viewMode === "globe";
+
   return (
     <ErrorBoundary
-      title="AeroFlight 3D encountered an error"
-      fallbackMessage="An unexpected error occurred. Click Retry to restore the interface."
+      title="Flight Tracker encountered an error"
+      fallbackMessage="An unexpected error occurred. Tap Retry to restore the tracker."
     >
-      <main className="relative h-dvh w-screen overflow-hidden bg-[#040914] text-slate-100 select-none">
-        {/* Full-Bleed CesiumJS 3D Globe */}
-        <div className="absolute inset-0 z-0">
-          <ErrorBoundary
-            title="3D Globe Unavailable"
-            fallbackMessage="WebGL rendering encountered an error on this device. Your journey tracker and connection risk engine remain available."
+      <div
+        className={
+          isGlobeView
+            ? "relative h-dvh w-screen overflow-hidden bg-[#040914] text-slate-100"
+            : "min-h-dvh bg-[#040914] text-slate-100"
+        }
+      >
+        {/* Top Navigation Bar */}
+        <header
+          className={
+            isGlobeView
+              ? "pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-2 p-3 sm:px-5"
+              : "sticky top-0 z-30 border-b border-slate-800/80 bg-[#040914]/90 backdrop-blur-xl"
+          }
+        >
+          <div
+            className={
+              isGlobeView
+                ? "flex w-full items-center justify-between gap-2"
+                : "mx-auto flex max-w-3xl items-center justify-between gap-2 px-4 py-3"
+            }
           >
-            <CesiumGlobe
-              legs={computedLegs}
-              activeLegId={activeLeg?.id ?? ""}
-              activeTelemetry={activeTelemetry}
-              cameraMode={cameraMode}
-              recenterSignal={recenterSignal}
-              showWeatherRadar={showWeatherRadar}
-              showHazards={showHazards}
-              showAirports={showAirports}
-              showLiveRadar={showLiveRadar}
-              radarFrame={activeRadarFrame}
-              hazards={hazards}
-              liveAircraft={liveAircraft}
-              onSelectLiveAircraft={setSelectedLiveAircraft}
-              onSelectLeg={setActiveLegId}
-              onMapWarning={setMapWarning}
-            />
-          </ErrorBoundary>
-        </div>
-
-        {/* Top Floating Header Bar */}
-        <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 p-3 lg:px-5 lg:py-3.5">
-          {/* Brand */}
-          <div className="pointer-events-auto flex items-center gap-2.5 rounded-2xl border border-slate-800/85 bg-slate-950/80 px-3.5 py-2 shadow-xl backdrop-blur-xl">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/20 text-sky-400">
-              <Plane className="h-4 w-4" />
+            {/* Brand */}
+            <div
+              className={`flex items-center gap-2.5 ${
+                isGlobeView
+                  ? "pointer-events-auto rounded-2xl border border-slate-800/85 bg-slate-950/85 px-3 py-2 shadow-xl backdrop-blur-xl"
+                  : ""
+              }`}
+            >
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/20 text-sky-400">
+                <Plane className="h-4 w-4" />
+              </div>
+              <div>
+                <h1 className="text-xs font-bold tracking-[0.1em] text-white uppercase sm:text-sm">
+                  MAN ↔ PLQ
+                </h1>
+                <p className="hidden text-[10px] text-slate-400 sm:block">
+                  via Amsterdam or Copenhagen
+                </p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-xs font-bold tracking-[0.14em] text-white uppercase sm:text-sm">
-                AeroFlight 3D
-              </h1>
-              <p className="hidden text-[10px] text-slate-400 sm:block">
-                Live End-to-End Journey & Connection Tracker
-              </p>
+
+            {/* Journey / 3D Globe Switch */}
+            <div
+              role="tablist"
+              aria-label="View mode"
+              className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-slate-800/85 bg-slate-950/85 p-1 shadow-xl backdrop-blur-xl"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!isGlobeView}
+                onClick={() => setViewMode("journey")}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                  !isGlobeView
+                    ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/45"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <ListChecks className="h-3.5 w-3.5" />
+                <span>Journey</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isGlobeView}
+                onClick={() => setViewMode("globe")}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                  isGlobeView
+                    ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/45"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                <span>3D Globe</span>
+              </button>
             </div>
-          </div>
 
-          {/* Desktop Camera + Layer Toolbar */}
-          <div className="pointer-events-auto hidden items-center gap-1.5 rounded-2xl border border-slate-800/85 bg-slate-950/80 p-1.5 shadow-xl backdrop-blur-xl lg:flex">
-            <ToolbarButton
-              id="btn-cam-chase"
-              active={cameraMode === "chase"}
-              onClick={() => setCameraMode(cameraMode === "chase" ? "globe" : "chase")}
-              icon={<Compass className="h-3.5 w-3.5" />}
-              label="3D Chase Cam"
-            />
-            <ToolbarButton
-              id="btn-cam-globe"
-              active={cameraMode === "globe"}
-              onClick={() => setCameraMode("globe")}
-              icon={<Globe className="h-3.5 w-3.5" />}
-              label="3D Globe"
-            />
-            <ToolbarButton
-              id="btn-cam-2d"
-              active={cameraMode === "2d"}
-              onClick={() => setCameraMode("2d")}
-              icon={<MapIcon className="h-3.5 w-3.5" />}
-              label="2D Map"
-            />
-            <ToolbarButton
-              id="btn-cam-recenter"
-              active={false}
-              onClick={() => setRecenterSignal((n) => n + 1)}
-              icon={<Crosshair className="h-3.5 w-3.5" />}
-              label="Recenter"
-            />
-
-            <div className="mx-1 h-5 w-px bg-slate-800" />
-
-            <ToolbarButton
-              id="btn-layer-weather"
-              active={showWeatherRadar}
-              onClick={() => {
-                setShowWeatherRadar((v) => {
-                  if (v) setIsRadarPlaying(false);
-                  return !v;
-                });
-              }}
-              icon={<CloudRain className="h-3.5 w-3.5" />}
-              label="Radar"
-            />
-            {showWeatherRadar && radarFrames.length > 1 && (
-              <ToolbarButton
-                id="btn-radar-loop"
-                active={isRadarPlaying}
-                onClick={() => setIsRadarPlaying((p) => !p)}
-                icon={isRadarPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                label={isRadarPlaying ? "Pause" : "Loop"}
-              />
-            )}
-            <ToolbarButton
-              id="btn-layer-sigmets"
-              active={showHazards}
-              onClick={() => setShowHazards((v) => !v)}
-              icon={<ShieldAlert className="h-3.5 w-3.5" />}
-              label="SIGMETs"
-            />
-            <ToolbarButton
-              id="btn-layer-airports"
-              active={showAirports}
-              onClick={() => setShowAirports((v) => !v)}
-              icon={<Plane className="h-3.5 w-3.5" />}
-              label="Airports"
-            />
-            <ToolbarButton
-              id="btn-layer-adsb"
-              active={showLiveRadar}
-              onClick={handleToggleLiveRadar}
-              icon={<Radar className="h-3.5 w-3.5" />}
-              label="Live ADS-B"
-            />
-
-            <div className="mx-1 h-5 w-px bg-slate-800" />
-            <span className="px-2 font-mono text-xs text-slate-300 tabular-nums">
-              {utcClock}
-            </span>
-          </div>
-
-          {/* Mobile Quick Controls */}
-          <div className="pointer-events-auto flex items-center gap-1.5 lg:hidden">
-            <button
-              type="button"
-              id="btn-mobile-chase"
-              onClick={() => setCameraMode(cameraMode === "chase" ? "globe" : "chase")}
-              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-semibold shadow-lg backdrop-blur-xl transition ${
-                cameraMode === "chase"
-                  ? "border-sky-400/60 bg-sky-500/25 text-sky-100"
-                  : "border-slate-800/85 bg-slate-950/80 text-slate-200"
+            {/* Local UK & Lithuania Clocks */}
+            <div
+              className={`hidden items-center gap-2.5 text-[11px] font-medium text-slate-300 tabular-nums sm:flex ${
+                isGlobeView
+                  ? "pointer-events-auto rounded-2xl border border-slate-800/85 bg-slate-950/85 px-3 py-2 shadow-xl backdrop-blur-xl"
+                  : ""
               }`}
             >
-              {cameraMode === "chase" ? (
-                <>
-                  <Globe className="h-3.5 w-3.5" />
-                  Globe
-                </>
-              ) : (
-                <>
-                  <Compass className="h-3.5 w-3.5 text-sky-400" />
-                  3D Chase
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              id="btn-mobile-recenter"
-              onClick={() => setRecenterSignal((n) => n + 1)}
-              aria-label="Recenter map"
-              className="rounded-xl border border-slate-800/85 bg-slate-950/80 p-2 text-slate-300 shadow-lg backdrop-blur-xl transition hover:text-white"
-            >
-              <Crosshair className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              id="btn-mobile-weather"
-              onClick={() => {
-                setShowWeatherRadar((v) => {
-                  if (v) setIsRadarPlaying(false);
-                  return !v;
-                });
-              }}
-              aria-label="Toggle live weather radar"
-              className={`rounded-xl border p-2 shadow-lg backdrop-blur-xl transition ${
-                showWeatherRadar
-                  ? "border-sky-400/60 bg-sky-500/25 text-sky-200"
-                  : "border-slate-800/85 bg-slate-950/80 text-slate-300"
-              }`}
-            >
-              <CloudRain className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              id="btn-mobile-sigmets"
-              onClick={() => setShowHazards((v) => !v)}
-              aria-label="Toggle NOAA SIGMET hazards"
-              className={`rounded-xl border p-2 shadow-lg backdrop-blur-xl transition ${
-                showHazards
-                  ? "border-rose-400/60 bg-rose-500/25 text-rose-200"
-                  : "border-slate-800/85 bg-slate-950/80 text-slate-300"
-              }`}
-            >
-              <ShieldAlert className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              id="btn-mobile-adsb"
-              onClick={handleToggleLiveRadar}
-              aria-label="Toggle live ADS-B radar"
-              className={`rounded-xl border p-2 shadow-lg backdrop-blur-xl transition ${
-                showLiveRadar
-                  ? "border-amber-400/60 bg-amber-500/25 text-amber-200"
-                  : "border-slate-800/85 bg-slate-950/80 text-slate-300"
-              }`}
-            >
-              <Radar className="h-4 w-4" />
-            </button>
+              <span>
+                <span className="text-slate-500">UK</span> {ukClock || "--:--"}
+              </span>
+              <span className="text-slate-700">|</span>
+              <span>
+                <span className="text-slate-500">LT</span> {ltClock || "--:--"}
+              </span>
+            </div>
           </div>
         </header>
 
-        {/* Actionable Status / Error Banners */}
-        {(activeBanner || liveStatusNote || (isRadarPlaying && activeRadarFrame)) && (
-          <div className="pointer-events-none absolute top-16 left-1/2 z-30 flex w-[min(92vw,520px)] -translate-x-1/2 flex-col items-center gap-1.5 lg:top-20">
+        {/* Primary View: Fast Mobile-First Journey & Transfer Tracker */}
+        {!isGlobeView && (
+          <main className="mx-auto max-w-3xl px-4 py-5 pb-12">
             {activeBanner && (
               <div
                 role={activeBanner.tone === "error" ? "alert" : "status"}
-                className={`pointer-events-auto flex w-full items-start justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] font-medium shadow-xl backdrop-blur-xl ${
+                className={`mb-4 flex items-start justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
                   activeBanner.tone === "error"
-                    ? "border-rose-500/40 bg-rose-950/90 text-rose-200"
+                    ? "border-rose-500/40 bg-rose-950/60 text-rose-200"
                     : activeBanner.tone === "warning"
-                      ? "border-amber-500/35 bg-amber-950/90 text-amber-200"
-                      : "border-sky-500/35 bg-slate-950/90 text-sky-200"
+                      ? "border-amber-500/35 bg-amber-950/60 text-amber-200"
+                      : "border-sky-500/35 bg-slate-900/90 text-sky-200"
                 }`}
               >
                 <div className="flex items-start gap-2">
@@ -891,10 +976,7 @@ export default function FlightTrackerApp() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (banner) setBanner(null);
-                    else setMapWarning(null);
-                  }}
+                  onClick={() => setBanner(null)}
                   aria-label="Dismiss notification"
                   className="shrink-0 rounded p-0.5 opacity-75 hover:opacity-100"
                 >
@@ -903,168 +985,285 @@ export default function FlightTrackerApp() {
               </div>
             )}
 
-            {isRadarPlaying && activeRadarFrame && (
-              <div className="rounded-full border border-sky-500/35 bg-slate-950/85 px-3 py-1 font-mono text-[11px] text-sky-200 shadow-lg backdrop-blur-xl tabular-nums">
-                Radar {new Date(activeRadarFrame.time * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" })} UTC ({radarFrameIndex + 1}/{radarFrames.length})
-              </div>
-            )}
-
-            {liveStatusNote && (
-              <div className="rounded-full border border-amber-500/35 bg-slate-950/85 px-3 py-1 text-[11px] font-medium text-amber-200 shadow-lg backdrop-blur-xl">
-                {liveStatusNote}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Desktop Left Sidebar: Journey & Connection Tracker */}
-        <aside className="pointer-events-auto absolute top-20 bottom-5 left-5 z-20 hidden w-[360px] flex-col overflow-y-auto rounded-2xl border border-slate-800/90 bg-slate-950/82 p-4 shadow-2xl backdrop-blur-xl [scrollbar-width:thin] lg:flex">
-          <JourneyPanel
-            journeys={journeys}
-            selectedJourneyId={selectedJourneyId}
-            onSelectJourney={handleSelectJourney}
-            onDeleteJourney={handleDeleteJourney}
-            onRefreshJourney={handleRefreshJourney}
-            isRefreshing={isRefreshing}
-            legs={computedLegs}
-            connections={connections}
-            worstRisk={worstRisk}
-            activeLegId={activeLeg?.id ?? ""}
-            onSelectLeg={setActiveLegId}
-            onOpenAddModal={() => setShowCustomModal(true)}
-            flightsConfigured={flightsConfigured}
-            disruptions={disruptions}
-          />
-        </aside>
-
-        {/* Desktop Bottom-Right Telemetry & Weather Dock */}
-        {(activeTelemetry || weatherList.length > 0 || weatherError || selectedLiveAircraft) && (
-          <section className="pointer-events-auto absolute right-5 bottom-5 z-20 hidden w-[460px] max-w-[calc(100vw-420px)] lg:block">
-            <TelemetryDock
-              activeLeg={activeLeg}
-              telemetry={activeTelemetry}
+            <JourneyPanel
+              journeys={journeys}
+              selectedJourneyId={selectedJourneyId}
+              onSelectJourney={handleSelectJourney}
+              onCreateJourney={handleCreateJourney}
+              onDeleteJourney={handleDeleteJourney}
+              onShareJourney={handleShareJourney}
+              shareCopied={shareCopied}
+              onToggleSeparateTickets={handleToggleSeparateTickets}
+              onRefreshJourney={handleRefreshJourney}
+              isRefreshing={isRefreshing}
+              legs={computedLegs}
+              connections={connections}
+              worstRisk={worstRisk}
+              activeLegId={activeLeg?.id ?? ""}
+              onSelectLeg={setActiveLegId}
+              onOpenAddModal={handleOpenAddModal}
+              onOpenGlobe={() => setViewMode("globe")}
+              flightsConfigured={flightsConfigured}
+              initialLookupFlights={initialLookupFlights}
               weatherList={weatherList}
               weatherError={weatherError}
-              selectedLiveAircraft={selectedLiveAircraft}
-              onClearLiveAircraft={() => setSelectedLiveAircraft(null)}
-              aircraftEnrichment={activeEnrichment}
-              enrichmentLoading={activeEnrichmentLoading}
+              inboundByLegId={inboundByLegId}
+              inboundLoadingLegIds={inboundLoadingLegIds}
+              enrichmentByLegId={enrichmentByLegId}
+              enrichmentLoadingLegId={enrichmentLoadingLegId}
+              checkedStepsByConnection={checkedStepsByConnection}
+              onToggleChecklistStep={handleToggleChecklistStep}
             />
-          </section>
+          </main>
         )}
 
-        {/* Mobile Bottom Sheet Drawer */}
-        <section
-          className={`pointer-events-auto absolute inset-x-0 bottom-0 z-20 flex flex-col rounded-t-3xl border-t border-slate-800/90 bg-slate-950/92 shadow-2xl backdrop-blur-2xl transition-all duration-300 lg:hidden ${
-            sheetHeight === "collapsed"
-              ? "h-[144px]"
-              : sheetHeight === "half"
-                ? "h-[52dvh]"
-                : "h-[82dvh]"
-          }`}
-        >
-          <button
-            type="button"
-            onClick={cycleSheetHeight}
-            className="flex w-full flex-col items-center pt-2.5 pb-1.5"
-            aria-label="Resize bottom panel"
-          >
-            <span className="h-1 w-10 rounded-full bg-slate-700" />
-            <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-slate-400">
-              {sheetHeight === "expanded" ? (
-                <>
-                  <ChevronDown className="h-3 w-3" /> Collapse
-                </>
-              ) : (
-                <>
-                  <ChevronUp className="h-3 w-3" />{" "}
-                  {sheetHeight === "collapsed" ? "Expand Journey" : "Full View"}
-                </>
-              )}
-            </span>
-          </button>
+        {/* Optional View: Lazy-Loaded 3D Globe (great on laptop) */}
+        {isGlobeView && (
+          <main className="relative h-full w-full">
+            <div className="absolute inset-0 z-0">
+              <ErrorBoundary
+                title="3D Globe Unavailable"
+                fallbackMessage="WebGL rendering could not start on this device. Switch back to Journey view anytime."
+              >
+                <CesiumGlobe
+                  legs={computedLegs}
+                  activeLegId={activeLeg?.id ?? ""}
+                  activeTelemetry={activeTelemetry}
+                  cameraMode={cameraMode}
+                  recenterSignal={recenterSignal}
+                  showWeatherRadar={showWeatherRadar}
+                  showAirports={showAirports}
+                  radarFrame={activeRadarFrame}
+                  onSelectLeg={setActiveLegId}
+                  onMapWarning={setMapWarning}
+                />
+              </ErrorBoundary>
+            </div>
 
-          <div className="flex-1 overflow-y-auto px-4 pb-3 select-text">
-            {mobileTab === "journey" && (
-              <JourneyPanel
-                journeys={journeys}
-                selectedJourneyId={selectedJourneyId}
-                onSelectJourney={handleSelectJourney}
-                onDeleteJourney={handleDeleteJourney}
-                onRefreshJourney={handleRefreshJourney}
-                isRefreshing={isRefreshing}
-                legs={computedLegs}
-                connections={connections}
-                worstRisk={worstRisk}
-                activeLegId={activeLeg?.id ?? ""}
-                onSelectLeg={setActiveLegId}
-                onOpenAddModal={() => setShowCustomModal(true)}
-                flightsConfigured={flightsConfigured}
-                disruptions={disruptions}
-              />
+            {/* Slim Globe Layer Controls */}
+            <div className="pointer-events-auto fixed top-16 right-3 z-20 flex flex-wrap items-center justify-end gap-1.5 sm:top-20 sm:right-5">
+              <div className="flex items-center gap-1 rounded-2xl border border-slate-800/85 bg-slate-950/85 p-1 shadow-xl backdrop-blur-xl">
+                <GlobeToolbarButton
+                  active={cameraMode === "globe"}
+                  onClick={() => setCameraMode("globe")}
+                  icon={<Globe className="h-3.5 w-3.5" />}
+                  label="3D"
+                />
+                <GlobeToolbarButton
+                  active={cameraMode === "2d"}
+                  onClick={() => setCameraMode("2d")}
+                  icon={<MapIcon className="h-3.5 w-3.5" />}
+                  label="2D"
+                />
+                <GlobeToolbarButton
+                  active={false}
+                  onClick={() => setRecenterSignal((n) => n + 1)}
+                  icon={<Crosshair className="h-3.5 w-3.5" />}
+                  label="Recenter"
+                />
+                <GlobeToolbarButton
+                  active={showWeatherRadar}
+                  onClick={() =>
+                    setShowWeatherRadar((v) => {
+                      if (v) setIsRadarPlaying(false);
+                      return !v;
+                    })
+                  }
+                  icon={<CloudRain className="h-3.5 w-3.5" />}
+                  label="Rain"
+                />
+                {showWeatherRadar && radarFrames.length > 1 && (
+                  <GlobeToolbarButton
+                    active={isRadarPlaying}
+                    onClick={() => setIsRadarPlaying((p) => !p)}
+                    icon={
+                      isRadarPlaying ? (
+                        <Pause className="h-3.5 w-3.5" />
+                      ) : (
+                        <Play className="h-3.5 w-3.5" />
+                      )
+                    }
+                    label={isRadarPlaying ? "Pause" : "Loop"}
+                  />
+                )}
+                <GlobeToolbarButton
+                  active={showAirports}
+                  onClick={() => setShowAirports((v) => !v)}
+                  icon={<Plane className="h-3.5 w-3.5" />}
+                  label="Airports"
+                />
+              </div>
+            </div>
+
+            {/* Banner / Radar Timestamp */}
+            {(activeBanner || (isRadarPlaying && activeRadarFrame)) && (
+              <div className="pointer-events-none fixed top-28 left-1/2 z-20 flex w-[min(92vw,460px)] -translate-x-1/2 flex-col items-center gap-1.5 sm:top-20">
+                {activeBanner && (
+                  <div
+                    role={activeBanner.tone === "error" ? "alert" : "status"}
+                    className={`pointer-events-auto flex w-full items-start justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] font-medium shadow-xl backdrop-blur-xl ${
+                      activeBanner.tone === "error"
+                        ? "border-rose-500/40 bg-rose-950/90 text-rose-200"
+                        : activeBanner.tone === "warning"
+                          ? "border-amber-500/35 bg-amber-950/90 text-amber-200"
+                          : "border-sky-500/35 bg-slate-950/90 text-sky-200"
+                    }`}
+                  >
+                    <span>{activeBanner.message}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (banner) setBanner(null);
+                        else setMapWarning(null);
+                      }}
+                      aria-label="Dismiss notification"
+                      className="shrink-0 opacity-75 hover:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {isRadarPlaying && activeRadarFrame && (
+                  <div className="rounded-full border border-sky-500/35 bg-slate-950/85 px-3 py-1 font-mono text-[11px] text-sky-200 shadow-lg backdrop-blur-xl tabular-nums">
+                    Rain radar{" "}
+                    {new Date(activeRadarFrame.time * 1000).toLocaleTimeString(
+                      "en-GB",
+                      { hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" }
+                    )}{" "}
+                    UK ({radarFrameIndex + 1}/{radarFrames.length})
+                  </div>
+                )}
+              </div>
             )}
 
-            {mobileTab === "telemetry" && (
-              <TelemetryDock
-                activeLeg={activeLeg}
-                telemetry={activeTelemetry}
-                weatherList={weatherList}
-                weatherError={weatherError}
-                selectedLiveAircraft={selectedLiveAircraft}
-                onClearLiveAircraft={() => setSelectedLiveAircraft(null)}
-                aircraftEnrichment={activeEnrichment}
-                enrichmentLoading={activeEnrichmentLoading}
-                compact
-              />
+            {/* Slim Floating Bottom Summary Card on Globe View */}
+            {currentJourney && (
+              <div className="pointer-events-auto fixed inset-x-3 bottom-4 z-20 mx-auto max-w-md rounded-2xl border border-slate-800/90 bg-slate-950/88 p-3.5 shadow-2xl backdrop-blur-xl sm:inset-x-auto sm:left-5 sm:mx-0 sm:w-[360px]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-white">
+                      {currentJourney.subtitle}
+                    </p>
+                    {activeLeg && activeTelemetry && (
+                      <p className="text-[11px] text-slate-400 tabular-nums">
+                        {activeLeg.flightNumber} ·{" "}
+                        <span
+                          className={
+                            activeTelemetry.isLivePosition
+                              ? "font-medium text-emerald-300"
+                              : ""
+                          }
+                        >
+                          {activeTelemetry.isLivePosition
+                            ? activeLeg.livePosition?.source === "adsb.lol"
+                              ? "Live ADSB.lol"
+                              : activeLeg.livePosition?.source === "airlabs"
+                                ? "Live AirLabs"
+                                : "Live GPS"
+                            : "Schedule est."}
+                        </span>{" "}
+                        · {Math.round(activeTelemetry.remainingNm * NM_TO_MILES)} mi left
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleRefreshJourney}
+                    disabled={isRefreshing}
+                    aria-label="Refresh flights"
+                    className="rounded-xl border border-slate-700/80 bg-slate-900 p-2 text-slate-300 transition hover:border-sky-500/50 hover:text-white disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-sky-400" : ""}`}
+                    />
+                  </button>
+                </div>
+
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  {computedLegs.map((leg) => (
+                    <button
+                      key={leg.id}
+                      type="button"
+                      onClick={() => setActiveLegId(leg.id)}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                        leg.id === activeLeg?.id
+                          ? "border-sky-400/60 bg-sky-500/20 text-sky-100"
+                          : "border-slate-800 bg-slate-900/70 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {leg.flightNumber} ({leg.originIata}→{leg.destinationIata})
+                    </button>
+                  ))}
+
+                  {worstRisk && (
+                    <span
+                      className={`ml-auto rounded-lg border px-2 py-1 text-[10px] font-bold uppercase tabular-nums ${
+                        RISK_PILL[worstRisk.riskLevel]
+                      }`}
+                    >
+                      {worstRisk.riskLevel.replace("_", " ")} ·{" "}
+                      {formatMinutesCompact(worstRisk.effectiveBufferMinutes)}
+                    </span>
+                  )}
+                </div>
+
+                {activeLeg && (
+                  <div className="mt-2.5 border-t border-slate-800/80 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowGlobeAircraft((v) => !v)}
+                      className="flex w-full items-center justify-between text-[11px] font-medium text-slate-300 hover:text-sky-300"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Camera className="h-3.5 w-3.5 text-sky-400" />
+                        Aircraft photo & details
+                      </span>
+                      {showGlobeAircraft ? (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+
+                    {showGlobeAircraft && (
+                      <div className="mt-2">
+                        <AircraftDetailsCard
+                          enrichment={activeEnrichment}
+                          loading={enrichmentLoadingLegId === activeLeg.id}
+                          aircraftFallback={activeLeg.aircraft}
+                          registrationFallback={activeLeg.registration}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
-          </div>
+          </main>
+        )}
 
-          <nav
-            aria-label="Mobile navigation"
-            className="grid grid-cols-2 border-t border-slate-800/90 bg-slate-950/95 px-2 py-2"
-          >
-            <MobileTabButton
-              active={mobileTab === "journey"}
-              onClick={() => {
-                setMobileTab("journey");
-                if (sheetHeight === "collapsed") setSheetHeight("half");
-              }}
-              icon={<Route className="h-4 w-4" />}
-              label="Journey"
-            />
-            <MobileTabButton
-              active={mobileTab === "telemetry"}
-              onClick={() => {
-                setMobileTab("telemetry");
-                if (sheetHeight === "collapsed") setSheetHeight("half");
-              }}
-              icon={<SlidersHorizontal className="h-4 w-4" />}
-              label="Telemetry & Weather"
-            />
-          </nav>
-        </section>
-
-        {/* Live Multi-Leg Journey Modal */}
+        {/* Add Trip Modal */}
         {showCustomModal && (
           <CustomJourneyModal
             onClose={() => setShowCustomModal(false)}
             onCreate={handleCreateJourney}
-            aviationStackConfigured={flightsConfigured}
+            flightsConfigured={flightsConfigured}
+            initialPresetId={modalPresetId}
           />
         )}
-      </main>
+      </div>
     </ErrorBoundary>
   );
 }
 
-function ToolbarButton({
-  id,
+function GlobeToolbarButton({
   active,
   onClick,
   icon,
   label,
 }: {
-  id: string;
   active: boolean;
   onClick: () => void;
   icon: React.ReactNode;
@@ -1072,38 +1271,12 @@ function ToolbarButton({
 }) {
   return (
     <button
-      id={id}
       type="button"
       onClick={onClick}
-      className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition ${
+      className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium transition ${
         active
           ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/45"
           : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
-      }`}
-    >
-      {icon}
-      <span>{label}</span>
-    </button>
-  );
-}
-
-function MobileTabButton({
-  active,
-  onClick,
-  icon,
-  label,
-}: {
-  active: boolean;
-  onClick: () => void;
-  icon: React.ReactNode;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-medium transition ${
-        active ? "text-sky-400" : "text-slate-400 hover:text-slate-200"
       }`}
     >
       {icon}

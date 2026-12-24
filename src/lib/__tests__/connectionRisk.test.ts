@@ -153,4 +153,114 @@ describe("connectionRisk engine", () => {
     ];
     expect(() => computeJourneyLegs(bad)).toThrow(/Invalid ISO timestamp/);
   });
+
+  it("flags Schengen entry passport control for MAN -> AMS -> PLQ", () => {
+    const legs: FlightLeg[] = [
+      {
+        ...BASE_LEGS[0],
+        originIata: "MAN",
+        destinationIata: "AMS",
+        scheduledDepartureUtc: "2026-12-24T06:00:00.000Z",
+        scheduledArrivalUtc: "2026-12-24T07:20:00.000Z",
+      },
+      {
+        ...BASE_LEGS[1],
+        originIata: "AMS",
+        destinationIata: "PLQ",
+        scheduledDepartureUtc: "2026-12-24T09:10:00.000Z", // 110m layover
+        scheduledArrivalUtc: "2026-12-24T11:20:00.000Z",
+      },
+    ];
+    const [conn] = assessConnections(computeJourneyLegs(legs));
+    expect(conn.schengenCrossing).toBe("entering");
+    expect(conn.isInternationalTransfer).toBe(true);
+    expect(conn.securityRecheckRequired).toBe(false);
+    // AMS base 60 + border 30 = 90m; 110m => +20m margin => safe
+    expect(conn.minimumConnectionMinutes).toBe(90);
+    expect(conn.riskLevel).toBe("safe");
+  });
+
+  it("adds transfer security buffer for outbound MAN -> CPH -> PLQ, but not return PLQ -> CPH -> MAN", () => {
+    const outbound: FlightLeg[] = [
+      {
+        ...BASE_LEGS[0],
+        originIata: "MAN",
+        destinationIata: "CPH",
+        scheduledDepartureUtc: "2026-12-24T06:00:00.000Z",
+        scheduledArrivalUtc: "2026-12-24T07:55:00.000Z",
+      },
+      {
+        ...BASE_LEGS[1],
+        originIata: "CPH",
+        destinationIata: "PLQ",
+        scheduledDepartureUtc: "2026-12-24T09:20:00.000Z", // 85m layover
+        scheduledArrivalUtc: "2026-12-24T10:30:00.000Z",
+      },
+    ];
+    const [outConn] = assessConnections(computeJourneyLegs(outbound));
+    expect(outConn.schengenCrossing).toBe("entering");
+    expect(outConn.securityRecheckRequired).toBe(true);
+    expect(outConn.securityExtraMinutes).toBe(15);
+    expect(outConn.minimumConnectionMinutes).toBe(95); // 50 + 30 + 15
+    expect(outConn.riskLevel).toBe("tight");
+
+    const inbound: FlightLeg[] = [
+      {
+        ...BASE_LEGS[0],
+        originIata: "PLQ",
+        destinationIata: "CPH",
+        scheduledDepartureUtc: "2026-12-24T11:00:00.000Z",
+        scheduledArrivalUtc: "2026-12-24T12:10:00.000Z",
+      },
+      {
+        ...BASE_LEGS[1],
+        originIata: "CPH",
+        destinationIata: "MAN",
+        scheduledDepartureUtc: "2026-12-24T13:35:00.000Z", // 85m layover
+        scheduledArrivalUtc: "2026-12-24T15:35:00.000Z",
+      },
+    ];
+    const [inConn] = assessConnections(computeJourneyLegs(inbound));
+    expect(inConn.schengenCrossing).toBe("exiting");
+    expect(inConn.securityRecheckRequired).toBe(false);
+    expect(inConn.securityExtraMinutes).toBe(0);
+    expect(inConn.minimumConnectionMinutes).toBe(80); // 50 + 30
+  });
+
+  it("raises buffer and gate-close cutoff for separate tickets at AMS", () => {
+    const legs: FlightLeg[] = [
+      {
+        ...BASE_LEGS[0],
+        originIata: "MAN",
+        destinationIata: "AMS",
+        scheduledDepartureUtc: "2026-12-24T06:00:00.000Z",
+        scheduledArrivalUtc: "2026-12-24T07:20:00.000Z",
+      },
+      {
+        ...BASE_LEGS[1],
+        originIata: "AMS",
+        destinationIata: "PLQ",
+        scheduledDepartureUtc: "2026-12-24T09:10:00.000Z", // 110m layover
+        scheduledArrivalUtc: "2026-12-24T11:20:00.000Z",
+      },
+    ];
+    const [conn] = assessConnections(computeJourneyLegs(legs), {
+      separateTickets: true,
+    });
+    expect(conn.separateTickets).toBe(true);
+    expect(conn.securityRecheckRequired).toBe(true);
+    expect(conn.separateTicketExtraMinutes).toBe(90);
+    expect(conn.minimumConnectionMinutes).toBe(180); // 60 + 30 + 90
+    expect(conn.riskLevel).toBe("at_risk");
+  });
+
+  it("does not flag Schengen border crossing for intra-Schengen connections", () => {
+    const legs: FlightLeg[] = [
+      { ...BASE_LEGS[0], originIata: "FRA", destinationIata: "AMS" },
+      { ...BASE_LEGS[1], originIata: "AMS", destinationIata: "PLQ" },
+    ];
+    const [conn] = assessConnections(computeJourneyLegs(legs));
+    expect(conn.schengenCrossing).toBe("none");
+    expect(conn.isInternationalTransfer).toBe(false);
+  });
 });

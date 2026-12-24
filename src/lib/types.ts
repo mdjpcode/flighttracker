@@ -86,6 +86,8 @@ export interface ComputedLeg extends FlightLeg {
   progress: number;
 }
 
+export type SchengenCrossing = "none" | "entering" | "exiting";
+
 export interface ConnectionAssessment {
   fromLegId: string;
   toLegId: string;
@@ -95,6 +97,10 @@ export interface ConnectionAssessment {
   scheduledLayoverMinutes: number;
   effectiveBufferMinutes: number;
   minimumConnectionMinutes: number;
+  baseMctMinutes: number;
+  borderExtraMinutes: number;
+  securityExtraMinutes: number;
+  separateTicketExtraMinutes: number;
   terminalChange: boolean;
   fromTerminal: string;
   toTerminal: string;
@@ -102,6 +108,9 @@ export interface ConnectionAssessment {
   toGate: string;
   transferNote: string;
   isInternationalTransfer: boolean;
+  schengenCrossing: SchengenCrossing;
+  securityRecheckRequired: boolean;
+  separateTickets: boolean;
   riskLevel: ConnectionRiskLevel;
   headline: string;
   detail: string;
@@ -112,6 +121,7 @@ export interface Journey {
   travelerName: string;
   title: string;
   subtitle: string;
+  separateTickets?: boolean;
   legs: FlightLeg[];
 }
 
@@ -129,21 +139,6 @@ export interface FlightTelemetry {
   remainingMinutes: number;
   altitudeProfile: number[];
   isLivePosition: boolean;
-}
-
-export interface LiveAircraft {
-  icao24: string;
-  callsign: string;
-  originCountry: string;
-  lat: number;
-  lon: number;
-  altitudeFt: number;
-  groundSpeedKts: number;
-  headingDeg: number;
-  verticalRateFpm: number;
-  onGround: boolean;
-  registration?: string;
-  aircraftType?: string;
 }
 
 export interface AircraftPhoto {
@@ -178,51 +173,41 @@ export interface AircraftEnrichment {
 
 export type FlightCategory = "VFR" | "MVFR" | "IFR" | "LIFR";
 
+export type InboundState =
+  | "at_origin"
+  | "approaching"
+  | "elsewhere"
+  | "unavailable";
+
+export interface InboundAircraftStatus {
+  state: InboundState;
+  headline: string;
+  detail: string;
+  registration?: string;
+  currentCallsign?: string;
+  previousRoute?: string;
+  distanceMiles?: number;
+  onGround?: boolean;
+  source?: "adsb.lol" | "airlabs";
+  checkedAtUtc: string;
+}
+
 export interface AirportWeather {
   icao: string;
   iata?: string;
-  rawMetar: string;
   tempC: number | null;
   windDirDeg: number | null;
   windSpeedKts: number | null;
   windGustKts: number | null;
+  windSpeedMph: number | null;
+  windGustMph: number | null;
   visibilitySm: string | null;
   flightCategory: FlightCategory;
   condition: string;
+  isPoorWeather: boolean;
+  weatherWarning?: string;
   observedAt: string;
   source: "noaa";
-  tafRaw?: string;
-  tafValidFrom?: string;
-  tafValidTo?: string;
-}
-
-export interface AirspaceHazard {
-  id: string;
-  hazard: string;
-  severity?: string;
-  fir?: string;
-  minAltFt: number | null;
-  maxAltFt: number | null;
-  validFrom?: string;
-  validTo?: string;
-  rawText: string;
-  /** Array of polygons, each an array of [lon, lat] WGS84 coordinate pairs. */
-  polygons: Array<Array<[number, number]>>;
-}
-
-export type DisruptionType = "ground_stop" | "ground_delay" | "closure" | "other";
-
-export interface AirportDisruption {
-  airport: string;
-  type: DisruptionType;
-  headline: string;
-  reason: string;
-  avgDelayMinutes?: number;
-  maxDelayMinutes?: number;
-  endTimeText?: string;
-  active: boolean;
-  partialRestriction?: boolean;
-  updatedAt: string;
 }
 
 export interface RadarFrame {
@@ -235,7 +220,6 @@ export interface HealthStatus {
   aviationStackConfigured: boolean;
   airLabsConfigured: boolean;
   adsbLolKeyConfigured: boolean;
-  openSkyAuthConfigured: boolean;
   cesiumIonConfigured: boolean;
   timestamp: string;
 }

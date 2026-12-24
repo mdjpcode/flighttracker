@@ -18,10 +18,15 @@ type AirportSeed = [
 ];
 
 const SEEDS: AirportSeed[] = [
+  // Core MAN ↔ PLQ route hubs & destinations
+  ["MAN", "EGCC", "Manchester Airport", "Manchester", "United Kingdom", "GB", "Europe/London", 53.3537, -2.275, 257, 50, 20, 15, "Skylink Walkway (10–15 min)"],
+  ["AMS", "EHAM", "Amsterdam Schiphol", "Amsterdam", "Netherlands", "NL", "Europe/Amsterdam", 52.3105, 4.7683, -11, 60, 10, 30, "Single connected terminal (Piers B–M)"],
+  ["CPH", "EKCH", "Copenhagen Airport", "Copenhagen", "Denmark", "DK", "Europe/Copenhagen", 55.6181, 12.6561, 17, 50, 10, 30, "Single connected terminal (Piers A–F)"],
+  ["PLQ", "EYPA", "Palanga Airport", "Palanga", "Lithuania", "LT", "Europe/Vilnius", 55.9732, 21.0939, 33, 35, 0, 20, "Small single-terminal airport"],
+
   // United Kingdom & Ireland
   ["LHR", "EGLL", "London Heathrow", "London", "United Kingdom", "GB", "Europe/London", 51.47, -0.4543, 83, 60, 30, 15, "Flight Connections Bus (15–20 min)"],
   ["LGW", "EGKK", "London Gatwick", "London", "United Kingdom", "GB", "Europe/London", 51.1537, -0.1821, 202, 55, 20, 15, "Inter-Terminal Shuttle (5 min)"],
-  ["MAN", "EGCC", "Manchester Airport", "Manchester", "United Kingdom", "GB", "Europe/London", 53.3537, -2.275, 257, 50, 20, 15, "Skylink Walkway (10–15 min)"],
   ["EDI", "EGPH", "Edinburgh Airport", "Edinburgh", "United Kingdom", "GB", "Europe/London", 55.95, -3.3725, 136, 45, 10, 15, "Single Terminal"],
   ["BHX", "EGBB", "Birmingham Airport", "Birmingham", "United Kingdom", "GB", "Europe/London", 52.4539, -1.748, 327, 45, 10, 15, "Single Terminal"],
   ["STN", "EGSS", "London Stansted", "London", "United Kingdom", "GB", "Europe/London", 51.885, 0.235, 348, 50, 10, 15, "Transit System"],
@@ -32,7 +37,6 @@ const SEEDS: AirportSeed[] = [
 
   // Europe
   ["CDG", "LFPG", "Paris Charles de Gaulle", "Paris", "France", "FR", "Europe/Paris", 49.0097, 2.5479, 392, 60, 25, 20, "CDGVAL Shuttle (10–15 min)"],
-  ["AMS", "EHAM", "Amsterdam Schiphol", "Amsterdam", "Netherlands", "NL", "Europe/Amsterdam", 52.3105, 4.7683, -11, 50, 10, 15, "Single Terminal Concourses"],
   ["FRA", "EDDF", "Frankfurt Airport", "Frankfurt", "Germany", "DE", "Europe/Berlin", 50.0379, 8.5622, 364, 45, 20, 20, "SkyLine People Mover (5–8 min)"],
   ["MUC", "EDDM", "Munich Airport", "Munich", "Germany", "DE", "Europe/Berlin", 48.3537, 11.775, 1487, 45, 20, 15, "Inter-Terminal Bus (10 min)"],
   ["MAD", "LEMD", "Madrid-Barajas", "Madrid", "Spain", "ES", "Europe/Madrid", 40.4983, -3.5676, 2000, 55, 25, 20, "Inter-Terminal Shuttle (15 min)"],
@@ -71,6 +75,13 @@ const SEEDS: AirportSeed[] = [
   ["MEL", "YMML", "Melbourne Airport", "Melbourne", "Australia", "AU", "Australia/Melbourne", -37.669, 144.841, 434, 55, 15, 25, "Airside Walkway"],
   ["AKL", "NZAA", "Auckland Airport", "Auckland", "New Zealand", "NZ", "Pacific/Auckland", -37.0082, 174.785, 23, 55, 20, 25, "Inter-Terminal Bus (10 min)"],
 ];
+
+/** 29 Schengen Area member countries (ISO 3166-1 alpha-2). */
+export const SCHENGEN_COUNTRY_CODES = new Set([
+  "AT", "BE", "BG", "CH", "CZ", "DE", "DK", "EE", "ES", "FI",
+  "FR", "GR", "HR", "HU", "IS", "IT", "LI", "LT", "LU", "LV",
+  "MT", "NL", "NO", "PL", "PT", "RO", "SE", "SI", "SK",
+]);
 
 export const AIRPORTS: Record<string, Airport> = Object.fromEntries(
   SEEDS.map(
@@ -128,6 +139,32 @@ export function isSameCountry(a: Airport, b: Airport): boolean {
     return a.countryCode.toUpperCase() === b.countryCode.toUpperCase();
   }
   return a.country.trim().toLowerCase() === b.country.trim().toLowerCase();
+}
+
+export function isSchengenAirport(airport: Airport): boolean {
+  if (!airport.countryCode) return false;
+  return SCHENGEN_COUNTRY_CODES.has(airport.countryCode.toUpperCase());
+}
+
+/**
+ * Determine whether a transit through a Schengen hub crosses the external Schengen border.
+ * Example: MAN (GB) -> AMS (NL) -> PLQ (LT) returns "entering".
+ * Example: PLQ (LT) -> CPH (DK) -> MAN (GB) returns "exiting".
+ */
+export function getSchengenCrossing(
+  origin: Airport | undefined,
+  hub: Airport | undefined,
+  nextDest: Airport | undefined
+): "none" | "entering" | "exiting" {
+  if (!hub || !origin || !nextDest || !isSchengenAirport(hub)) {
+    return "none";
+  }
+  const originInSchengen = isSchengenAirport(origin);
+  const nextInSchengen = isSchengenAirport(nextDest);
+
+  if (!originInSchengen && nextInSchengen) return "entering";
+  if (originInSchengen && !nextInSchengen) return "exiting";
+  return "none";
 }
 
 export function listAirports(): Airport[] {

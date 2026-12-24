@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
-import "cesium/Build/Cesium/Widgets/widgets.css";
 import "./globals.css";
 
 const inter = Inter({
@@ -16,9 +15,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "AeroFlight 3D — End-to-End Flight & Connection Tracker",
+  title: "MAN ↔ PLQ — Family Flight & Transfer Tracker",
   description:
-    "Track live multi-leg journeys in 3D with real-time connection risk monitoring, CesiumJS 3D globe and chase camera, live telemetry, and NOAA weather.",
+    "Track Manchester to Palanga journeys via Amsterdam or Copenhagen with live connection buffer alerts, transfer checklists, weather, and an optional 3D globe.",
   manifest: "/manifest.json",
 };
 
@@ -26,7 +25,6 @@ export const viewport: Viewport = {
   themeColor: "#040914",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
 };
 
 export default function RootLayout({

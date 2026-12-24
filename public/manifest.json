@@ -1,7 +1,7 @@
 {
-  "name": "AeroFlight 3D",
-  "short_name": "AeroFlight",
-  "description": "3D multi-leg flight & connection tracker with live telemetry and weather",
+  "name": "MAN ↔ PLQ Flight Tracker",
+  "short_name": "MAN↔PLQ",
+  "description": "Track Manchester ↔ Palanga trips via Amsterdam or Copenhagen with connection checks and transfer guides",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#040914",
