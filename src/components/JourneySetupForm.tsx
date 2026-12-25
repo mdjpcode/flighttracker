@@ -4,6 +4,7 @@ import { useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Calendar,
   ChevronDown,
   ChevronUp,
   Loader2,
@@ -12,8 +13,10 @@ import {
 } from "lucide-react";
 import { getAirport } from "@/lib/airports";
 import {
+  addDaysToIsoDate,
   buildManualFlightLeg,
   createEmptyLegDraft,
+  getLocalDateString,
   getShortTzName,
   type ManualLegDraft,
 } from "@/lib/journeySetup";
@@ -25,6 +28,7 @@ interface JourneySetupFormProps {
   onCancel?: () => void;
   flightsConfigured?: boolean;
   initialFlights?: [string, string];
+  initialTravelDate?: string;
   initialPresetId?: string | null;
 }
 
@@ -33,10 +37,16 @@ export default function JourneySetupForm({
   onCancel,
   flightsConfigured = true,
   initialFlights = ["", ""],
+  initialTravelDate,
   initialPresetId = "man-ams-plq",
 }: JourneySetupFormProps) {
+  const todayDate = getLocalDateString();
+  const tomorrowDate = addDaysToIsoDate(todayDate, 1);
+
   const [flight1, setFlight1] = useState(initialFlights[0]);
   const [flight2, setFlight2] = useState(initialFlights[1]);
+  const [travelDate, setTravelDate] = useState(initialTravelDate || todayDate);
+  const [flight2NextDay, setFlight2NextDay] = useState(false);
   const [showManual, setShowManual] = useState(false);
 
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(
@@ -60,14 +70,21 @@ export default function JourneySetupForm({
   const [error, setError] = useState<string | null>(null);
 
   function openManualMode() {
+    const secondLegDate =
+      travelDate && flight2NextDay ? addDaysToIsoDate(travelDate, 1) : travelDate;
     setDrafts((prev) =>
-      prev.map((d, idx) => ({
-        ...d,
-        flightNumber:
-          idx === 0
-            ? flight1.trim().toUpperCase() || d.flightNumber
-            : flight2.trim().toUpperCase() || d.flightNumber,
-      }))
+      prev.map((d, idx) => {
+        const defaultDate = idx === 1 ? secondLegDate : travelDate;
+        return {
+          ...d,
+          flightNumber:
+            idx === 0
+              ? flight1.trim().toUpperCase() || d.flightNumber
+              : flight2.trim().toUpperCase() || d.flightNumber,
+          departureDate: d.departureDate || defaultDate || "",
+          arrivalDate: d.arrivalDate || defaultDate || "",
+        };
+      })
     );
     setError(null);
     setShowManual(true);
@@ -117,13 +134,15 @@ export default function JourneySetupForm({
     }
   }
 
-  function finalizeJourney(legs: FlightLeg[]) {
+  function finalizeJourney(legs: FlightLeg[], chosenTravelDate?: string) {
     const routeCodes = [legs[0].originIata, ...legs.map((l) => l.destinationIata)];
+    const effectiveDate = chosenTravelDate || legs[0]?.flightDate;
     onCreate({
       id: `journey-${Date.now()}`,
       travelerName: routeCodes.join(" → "),
       title: routeCodes.join(" → "),
       subtitle: legs.map((l) => l.flightNumber).join(" · "),
+      ...(effectiveDate ? { travelDate: effectiveDate } : {}),
       legs,
     });
   }
@@ -132,8 +151,17 @@ export default function JourneySetupForm({
     e.preventDefault();
     setError(null);
 
-    const codes = [flight1.trim(), flight2.trim()].filter(Boolean);
-    if (codes.length === 0) {
+    const entries: Array<{ code: string; date?: string }> = [];
+    if (flight1.trim()) {
+      entries.push({ code: flight1.trim(), date: travelDate || undefined });
+    }
+    if (flight2.trim()) {
+      const f2Date =
+        travelDate && flight2NextDay ? addDaysToIsoDate(travelDate, 1) : travelDate || undefined;
+      entries.push({ code: flight2.trim(), date: f2Date });
+    }
+
+    if (entries.length === 0) {
       setError("Enter at least Flight 1 (for example KL1072 or SK540).");
       return;
     }
@@ -141,9 +169,11 @@ export default function JourneySetupForm({
     setIsSubmitting(true);
     try {
       const lookups = await Promise.all(
-        codes.map(async (code, idx) => {
+        entries.map(async (entry, idx) => {
           try {
-            const res = await fetch(`/api/flights?flight=${encodeURIComponent(code)}`);
+            const params = new URLSearchParams({ flight: entry.code });
+            if (entry.date) params.set("date", entry.date);
+            const res = await fetch(`/api/flights?${params.toString()}`);
             const data = (await res.json().catch(() => ({}))) as {
               leg?: FlightLeg;
               error?: string;
@@ -151,17 +181,21 @@ export default function JourneySetupForm({
             if (!res.ok || !data.leg) {
               return {
                 ok: false as const,
-                error: `Flight ${idx + 1} (${code.toUpperCase()}): ${data.error ?? `HTTP ${res.status}`}`,
+                error: `Flight ${idx + 1} (${entry.code.toUpperCase()}): ${data.error ?? `HTTP ${res.status}`}`,
               };
             }
             return {
               ok: true as const,
-              leg: { ...data.leg, id: `${data.leg.flightNumber}-${Date.now()}-${idx}` },
+              leg: {
+                ...data.leg,
+                id: `${data.leg.flightNumber}-${Date.now()}-${idx}`,
+                flightDate: data.leg.flightDate ?? entry.date,
+              },
             };
           } catch {
             return {
               ok: false as const,
-              error: `Flight ${idx + 1} (${code.toUpperCase()}): network error.`,
+              error: `Flight ${idx + 1} (${entry.code.toUpperCase()}): network error.`,
             };
           }
         })
@@ -182,7 +216,7 @@ export default function JourneySetupForm({
             new Date(b.scheduledDepartureUtc).getTime()
         );
 
-      finalizeJourney(legs);
+      finalizeJourney(legs, travelDate || undefined);
     } finally {
       setIsSubmitting(false);
     }
@@ -212,7 +246,7 @@ export default function JourneySetupForm({
         new Date(a.scheduledDepartureUtc).getTime() -
         new Date(b.scheduledDepartureUtc).getTime()
     );
-    finalizeJourney(legs);
+    finalizeJourney(legs, legs[0]?.flightDate);
   }
 
   if (!showManual) {
@@ -255,6 +289,63 @@ export default function JourneySetupForm({
               autoCapitalize="characters"
               className="mt-1.5 min-h-14 w-full rounded-2xl border border-md-outline bg-md-surface px-4 text-base font-medium tracking-wide text-md-on-surface uppercase placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-md-on-surface-variant/60 focus:border-md-primary focus:ring-1 focus:ring-md-primary focus:outline-none"
             />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="travel-date-input"
+                className="inline-flex items-center gap-1.5 text-xs font-medium tracking-wide text-md-on-surface-variant"
+              >
+                <Calendar className="h-3.5 w-3.5 opacity-80" />
+                <span>Travel date</span>
+              </label>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setTravelDate(todayDate)}
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                    travelDate === todayDate
+                      ? "bg-md-primary-container text-md-on-primary-container"
+                      : "bg-md-surface-container-high text-md-on-surface-variant hover:text-md-on-surface"
+                  }`}
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTravelDate(tomorrowDate)}
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                    travelDate === tomorrowDate
+                      ? "bg-md-primary-container text-md-on-primary-container"
+                      : "bg-md-surface-container-high text-md-on-surface-variant hover:text-md-on-surface"
+                  }`}
+                >
+                  Tomorrow
+                </button>
+              </div>
+            </div>
+            <input
+              id="travel-date-input"
+              type="date"
+              value={travelDate}
+              onChange={(e) => setTravelDate(e.target.value)}
+              className="mt-1.5 min-h-12 w-full rounded-2xl border border-md-outline bg-md-surface px-4 text-sm font-medium text-md-on-surface focus:border-md-primary focus:ring-1 focus:ring-md-primary focus:outline-none [color-scheme:dark]"
+            />
+            {flight2.trim().length > 0 && (
+              <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-xs text-md-on-surface-variant select-none">
+                <input
+                  type="checkbox"
+                  checked={flight2NextDay}
+                  onChange={(e) => setFlight2NextDay(e.target.checked)}
+                  className="h-4 w-4 rounded border-md-outline accent-md-primary"
+                />
+                <span>
+                  Flight 2 departs next day
+                  {travelDate ? ` (${addDaysToIsoDate(travelDate, 1)})` : ""}
+                </span>
+              </label>
+            )}
           </div>
         </div>
 

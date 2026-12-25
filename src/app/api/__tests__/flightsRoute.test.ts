@@ -289,4 +289,105 @@ describe("/api/flights route", () => {
     expect(r2.status).toBe(200);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("rejects invalid calendar dates with 400", async () => {
+    const res = await GET(
+      new NextRequest("http://localhost/api/flights?flight=SK540&date=2026-02-31")
+    );
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toMatch(/invalid travel date/i);
+  });
+
+  it("matches the requested travel date instead of today's active flight and reports available dates on 404", async () => {
+    const payload = {
+      data: [
+        {
+          flight_date: "2026-12-25",
+          flight_status: "active",
+          flight: { iata: "SK540", icao: "SAS540" },
+          airline: { name: "SAS" },
+          departure: {
+            iata: "MAN",
+            timezone: "Europe/London",
+            scheduled: "2026-12-25T10:30:00+00:00",
+          },
+          arrival: {
+            iata: "CPH",
+            timezone: "Europe/Copenhagen",
+            scheduled: "2026-12-25T13:20:00+00:00",
+          },
+        },
+        {
+          flight_date: "2026-12-26",
+          flight_status: "scheduled",
+          flight: { iata: "SK540", icao: "SAS540" },
+          airline: { name: "SAS" },
+          departure: {
+            iata: "MAN",
+            timezone: "Europe/London",
+            scheduled: "2026-12-26T10:30:00+00:00",
+          },
+          arrival: {
+            iata: "CPH",
+            timezone: "Europe/Copenhagen",
+            scheduled: "2026-12-26T13:20:00+00:00",
+          },
+        },
+      ],
+    };
+
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }));
+
+    const matchRes = await GET(
+      new NextRequest("http://localhost/api/flights?flight=SK540&date=2026-12-26")
+    );
+    expect(matchRes.status).toBe(200);
+    const matchBody = (await matchRes.json()) as {
+      leg: { flightDate?: string; status: string };
+    };
+    expect(matchBody.leg.flightDate).toBe("2026-12-26");
+    expect(matchBody.leg.status).toBe("scheduled");
+
+    const missRes = await GET(
+      new NextRequest("http://localhost/api/flights?flight=SK540&date=2026-12-29")
+    );
+    expect(missRes.status).toBe(404);
+    const missBody = (await missRes.json()) as { error: string };
+    expect(missBody.error).toContain("2026-12-29");
+    expect(missBody.error).toContain("2026-12-25, 2026-12-26");
+  });
+
+  it("refuses to return an AirLabs flight from a different day when a target date is requested", async () => {
+    delete process.env.AVIATIONSTACK_API_KEY;
+    process.env.AIRLABS_API_KEY = "only_airlabs_key";
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          response: {
+            flight_iata: "SK540",
+            flight_icao: "SAS540",
+            airline_iata: "SK",
+            dep_iata: "MAN",
+            arr_iata: "CPH",
+            dep_time: "2026-12-25 10:30",
+            arr_time: "2026-12-25 13:20",
+            status: "scheduled",
+          },
+        }),
+        { status: 200 }
+      )
+    );
+
+    const res = await GET(
+      new NextRequest("http://localhost/api/flights?flight=SK540&date=2026-12-26")
+    );
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toContain("2026-12-25");
+    expect(body.error).toContain("2026-12-26");
+  });
 });

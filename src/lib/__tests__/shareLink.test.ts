@@ -82,10 +82,46 @@ describe("shareLink", () => {
     }
   });
 
+  it("round-trips live journeys with travelDate and overnight Flight 2 date", () => {
+    const datedJourney: Journey = {
+      ...SAMPLE_LIVE_JOURNEY,
+      travelDate: "2026-12-26",
+      legs: SAMPLE_LIVE_JOURNEY.legs.map((l) => ({ ...l, flightDate: "2026-12-26" })),
+    };
+    const query = buildShareQuery(datedJourney);
+    expect(query).toBe("?f1=KL1072&f2=BT342&date=2026-12-26");
+    expect(parseShareParams(new URLSearchParams(query))).toEqual({
+      kind: "lookup",
+      flights: ["KL1072", "BT342"],
+      date: "2026-12-26",
+    });
+
+    const overnightJourney: Journey = {
+      ...SAMPLE_LIVE_JOURNEY,
+      travelDate: "2026-12-26",
+      legs: [
+        { ...SAMPLE_LIVE_JOURNEY.legs[0], flightDate: "2026-12-26" },
+        { ...SAMPLE_LIVE_JOURNEY.legs[1], flightDate: "2026-12-27" },
+      ],
+    };
+    const overnightQuery = buildShareQuery(overnightJourney);
+    expect(overnightQuery).toBe("?f1=KL1072&f2=BT342&date=2026-12-26&d2=2026-12-27");
+    expect(parseShareParams(new URLSearchParams(overnightQuery))).toEqual({
+      kind: "lookup",
+      flights: ["KL1072", "BT342"],
+      date: "2026-12-26",
+      flightDates: ["2026-12-26", "2026-12-27"],
+    });
+  });
+
   it("rejects malformed or empty share params cleanly", () => {
     expect(parseShareParams(new URLSearchParams(""))).toBeNull();
     expect(parseShareParams(new URLSearchParams("?trip=not-valid-base64!!!"))).toBeNull();
     expect(parseShareParams(new URLSearchParams("?f1=@@@"))).toBeNull();
+    expect(parseShareParams(new URLSearchParams("?f1=SK540&date=2026-02-31"))).toEqual({
+      kind: "lookup",
+      flights: ["SK540"],
+    });
   });
 });
 

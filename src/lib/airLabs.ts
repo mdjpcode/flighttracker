@@ -1,5 +1,6 @@
 import {
   normalizeBaggageBelt,
+  normalizeFlightDate,
   parseAviationStackTimeToUtc,
   type MapFlightOptions,
 } from "./aviationStack";
@@ -292,6 +293,11 @@ export function mapAirLabsToLeg(
     item.aircraft_icao?.trim() ||
     (item.manufacturer?.trim() ? `${item.manufacturer.trim()} Aircraft` : "Commercial Aircraft");
 
+  const localDepDate =
+    normalizeFlightDate(item.dep_time?.slice(0, 10)) ??
+    normalizeFlightDate(item.dep_estimated?.slice(0, 10)) ??
+    scheduledDepartureUtc.slice(0, 10);
+
   return {
     id: `al-${flightIata.toLowerCase()}-${nowMs}`,
     flightNumber: flightIata,
@@ -306,7 +312,7 @@ export function mapAirLabsToLeg(
     destinationTimezone,
     originAirport: options.originAirport ?? undefined,
     destinationAirport: options.destinationAirport ?? undefined,
-    flightDate: scheduledDepartureUtc.slice(0, 10),
+    flightDate: localDepDate,
     scheduledDepartureUtc,
     scheduledArrivalUtc,
     estimatedDepartureUtc,

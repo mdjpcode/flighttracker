@@ -4,6 +4,7 @@ import {
   mapAviationStackStatus,
   mapAviationStackToLeg,
   normalizeBaggageBelt,
+  normalizeFlightDate,
   normalizeFlightIata,
   parseAviationStackTimeToUtc,
   parseFlightQuery,
@@ -17,6 +18,15 @@ describe("aviationStack helpers", () => {
     expect(normalizeFlightIata("U21234")).toBe("U21234");
     expect(normalizeFlightIata("")).toBeNull();
     expect(normalizeFlightIata("INVALID FLIGHT!!!")).toBeNull();
+  });
+
+  it("validates real YYYY-MM-DD calendar dates and rejects invalid ones", () => {
+    expect(normalizeFlightDate("2026-12-26")).toBe("2026-12-26");
+    expect(normalizeFlightDate(" 2024-02-29 ")).toBe("2024-02-29");
+    expect(normalizeFlightDate("2026-02-29")).toBeNull();
+    expect(normalizeFlightDate("2026-02-31")).toBeNull();
+    expect(normalizeFlightDate("26-12-2026")).toBeNull();
+    expect(normalizeFlightDate("")).toBeNull();
   });
 
   it("distinguishes passenger IATA codes from 3-letter ICAO callsigns and trims leading zeros", () => {
@@ -117,6 +127,29 @@ describe("aviationStack helpers", () => {
       nowMs
     );
     expect(chosen).toBe(activeWithLive);
+  });
+
+  it("filters strictly by targetDate so tomorrow's scheduled flight beats today's active flight", () => {
+    const nowMs = new Date("2026-12-25T11:00:00.000Z").getTime();
+    const activeToday = {
+      flight_date: "2026-12-25",
+      flight_status: "active",
+      departure: { iata: "MAN", scheduled: "2026-12-25T10:30:00+00:00", timezone: "Europe/London" },
+      arrival: { iata: "CPH", scheduled: "2026-12-25T13:20:00+00:00", timezone: "Europe/Copenhagen" },
+    };
+    const scheduledTomorrow = {
+      flight_date: "2026-12-26",
+      flight_status: "scheduled",
+      departure: { iata: "MAN", scheduled: "2026-12-26T10:30:00+00:00", timezone: "Europe/London" },
+      arrival: { iata: "CPH", scheduled: "2026-12-26T13:20:00+00:00", timezone: "Europe/Copenhagen" },
+    };
+
+    expect(
+      selectBestFlightCandidate([activeToday, scheduledTomorrow], nowMs, "2026-12-26")
+    ).toBe(scheduledTomorrow);
+    expect(
+      selectBestFlightCandidate([activeToday, scheduledTomorrow], nowMs, "2026-12-27")
+    ).toBeNull();
   });
 
   it("maps a valid AviationStack payload with timezone conversion and live telemetry", () => {

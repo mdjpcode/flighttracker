@@ -116,6 +116,8 @@ export interface Journey {
   travelerName: string;
   title: string;
   subtitle: string;
+  /** Optional user-selected travel date (YYYY-MM-DD) for date-locked lookups/refreshes. */
+  travelDate?: string;
   legs: FlightLeg[];
 }
 

@@ -1,5 +1,5 @@
 import { getAirport } from "./airports";
-import { normalizeFlightIata } from "./aviationStack";
+import { normalizeFlightDate, normalizeFlightIata } from "./aviationStack";
 import { isValidIsoTimestamp } from "./storage";
 import type { FlightLeg, Journey } from "./types";
 
@@ -7,6 +7,10 @@ export type ParsedShareLink =
   | {
       kind: "lookup";
       flights: string[];
+      /** Optional shared travel date (YYYY-MM-DD) when encoded in the link. */
+      date?: string;
+      /** Optional per-flight dates aligned with `flights` when legs span different days. */
+      flightDates?: Array<string | undefined>;
     }
   | {
       kind: "manual";
@@ -55,7 +59,7 @@ function fromBase64Url(encoded: string): string | null {
 
 /**
  * Build a shareable query string for a journey.
- * Live-looked-up trips use clean human-readable `?f1=KL1072&f2=BT342` links.
+ * Live-looked-up trips use clean human-readable `?f1=KL1072&f2=BT342&date=2026-12-26` links.
  * Manually entered trips encode a compact validated `?trip=...` payload so sharing
  * works even without a live API key or for future dates.
  */
@@ -64,10 +68,26 @@ export function buildShareQuery(journey: Journey): string {
   const isManualOnly = journey.legs.some((leg) => !leg.dataSource);
 
   if (!isManualOnly) {
-    journey.legs.slice(0, 4).forEach((leg, idx) => {
+    const legs = journey.legs.slice(0, 4);
+    legs.forEach((leg, idx) => {
       const code = normalizeFlightIata(leg.flightNumber);
       if (code) params.set(`f${idx + 1}`, code);
     });
+
+    const legDates = legs.map((leg) => normalizeFlightDate(leg.flightDate) ?? undefined);
+    const primaryDate =
+      normalizeFlightDate(journey.travelDate) ??
+      legDates.find((d): d is string => Boolean(d));
+
+    if (primaryDate) {
+      params.set("date", primaryDate);
+      legDates.forEach((d, idx) => {
+        if (d && d !== primaryDate) {
+          params.set(`d${idx + 1}`, d);
+        }
+      });
+    }
+
     return `?${params.toString()}`;
   }
 
@@ -169,28 +189,42 @@ export function parseShareParams(searchParams: URLSearchParams): ParsedShareLink
     }
   }
 
+  const sharedDate = normalizeFlightDate(searchParams.get("date")) ?? undefined;
   const flights: string[] = [];
+  const perLegDates: Array<string | undefined> = [];
+
   for (let i = 1; i <= 4; i++) {
     const raw = searchParams.get(`f${i}`);
     if (!raw) continue;
     const normalized = normalizeFlightIata(raw);
-    if (normalized) flights.push(normalized);
+    if (normalized) {
+      flights.push(normalized);
+      const legDate = normalizeFlightDate(searchParams.get(`d${i}`)) ?? sharedDate;
+      perLegDates.push(legDate);
+    }
   }
   if (flights.length === 0) {
     const listParam = searchParams.get("flights");
     if (listParam) {
       for (const part of listParam.split(",").slice(0, 4)) {
         const normalized = normalizeFlightIata(part);
-        if (normalized) flights.push(normalized);
+        if (normalized) {
+          flights.push(normalized);
+          perLegDates.push(sharedDate);
+        }
       }
     }
   }
 
   if (flights.length === 0) return null;
 
+  const hasPerLegVariation = perLegDates.some((d) => d !== sharedDate);
+
   return {
     kind: "lookup",
     flights,
+    ...(sharedDate ? { date: sharedDate } : {}),
+    ...(hasPerLegVariation ? { flightDates: perLegDates } : {}),
   };
 }
 

@@ -2,6 +2,50 @@ import type { Airport, FlightLeg, FlightStatus, LivePosition } from "./types";
 
 const FLIGHT_CODE_PATTERN = /^[A-Z0-9]{2,3}\d{1,4}[A-Z]?$/;
 const ICAO_AIRLINE_PATTERN = /^[A-Z]{3}\d{1,4}[A-Z]?$/;
+const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * Validate and normalize a YYYY-MM-DD calendar date string (rejects invalid dates like 2026-02-31).
+ */
+export function normalizeFlightDate(raw?: string | null): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const match = trimmed.match(ISO_DATE_PATTERN);
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return trimmed;
+}
+
+/**
+ * Extract the departure-local YYYY-MM-DD date from an AviationStack flight record.
+ */
+export function extractAviationStackFlightDate(
+  item: AviationStackFlightItem
+): string | null {
+  const candidates = [
+    item.flight_date,
+    item.departure?.scheduled?.slice(0, 10),
+    item.departure?.estimated?.slice(0, 10),
+    item.departure?.actual?.slice(0, 10),
+  ];
+  for (const candidate of candidates) {
+    const normalized = normalizeFlightDate(candidate);
+    if (normalized) return normalized;
+  }
+  return null;
+}
 
 export interface ParsedFlightQuery {
   param: "flight_iata" | "flight_icao";
@@ -422,7 +466,7 @@ export function mapAviationStackToLeg(
     destinationTimezone,
     originAirport: options.originAirport ?? undefined,
     destinationAirport: options.destinationAirport ?? undefined,
-    flightDate: item.flight_date?.trim() || undefined,
+    flightDate: extractAviationStackFlightDate(item) ?? undefined,
     scheduledDepartureUtc,
     scheduledArrivalUtc,
     estimatedDepartureUtc,
@@ -446,13 +490,36 @@ export function mapAviationStackToLeg(
   };
 }
 
+/** Collect sorted unique YYYY-MM-DD departure dates present in valid candidate items. */
+export function collectAvailableFlightDates(
+  items: AviationStackFlightItem[]
+): string[] {
+  const dates = new Set<string>();
+  for (const item of items) {
+    if (!item?.departure?.iata || !item?.arrival?.iata) continue;
+    const hasDepTime = Boolean(
+      item.departure.scheduled || item.departure.estimated || item.departure.actual
+    );
+    const hasArrTime = Boolean(
+      item.arrival.scheduled || item.arrival.estimated || item.arrival.actual
+    );
+    if (!hasDepTime || !hasArrTime) continue;
+    const date = extractAviationStackFlightDate(item);
+    if (date) dates.add(date);
+  }
+  return Array.from(dates).sort();
+}
+
 /**
  * Pick the most relevant flight instance when AviationStack returns multiple
  * records (yesterday's landed, today's active, tomorrow's scheduled, etc.).
+ * When `targetDate` (YYYY-MM-DD) is provided, strictly filters to records matching
+ * that departure-local date so an active flight from another day is never chosen by mistake.
  */
 export function selectBestFlightCandidate(
   items: AviationStackFlightItem[],
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  targetDate?: string | null
 ): AviationStackFlightItem | null {
   const valid = items.filter((item) => {
     if (!item?.departure?.iata || !item?.arrival?.iata) return false;
@@ -466,6 +533,13 @@ export function selectBestFlightCandidate(
   });
 
   if (valid.length === 0) return null;
+
+  const normalizedTargetDate = targetDate ? normalizeFlightDate(targetDate) : null;
+  const pool = normalizedTargetDate
+    ? valid.filter((item) => extractAviationStackFlightDate(item) === normalizedTargetDate)
+    : valid;
+
+  if (pool.length === 0) return null;
 
   const statusRank = (item: AviationStackFlightItem): number => {
     switch ((item.flight_status ?? "").toLowerCase()) {
@@ -494,7 +568,7 @@ export function selectBestFlightCandidate(
     return Math.abs(new Date(depIso).getTime() - nowMs);
   };
 
-  return [...valid].sort((a, b) => {
+  return [...pool].sort((a, b) => {
     const rankDiff = statusRank(a) - statusRank(b);
     if (rankDiff !== 0) return rankDiff;
 

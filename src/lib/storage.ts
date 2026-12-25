@@ -1,4 +1,4 @@
-import { normalizeBaggageBelt } from "./aviationStack";
+import { normalizeBaggageBelt, normalizeFlightDate } from "./aviationStack";
 import { normalizeRegistration } from "./inboundHelpers";
 import type { Airport, FlightLeg, FlightStatus, Journey, LivePosition } from "./types";
 
@@ -167,7 +167,10 @@ function sanitizeLeg(raw: unknown): FlightLeg | null {
       typeof obj.destinationTimezone === "string" ? obj.destinationTimezone : undefined,
     originAirport: sanitizeAirport(obj.originAirport),
     destinationAirport: sanitizeAirport(obj.destinationAirport),
-    flightDate: typeof obj.flightDate === "string" ? obj.flightDate : undefined,
+    flightDate:
+      typeof obj.flightDate === "string"
+        ? (normalizeFlightDate(obj.flightDate) ?? undefined)
+        : undefined,
     scheduledDepartureUtc: new Date(obj.scheduledDepartureUtc).toISOString(),
     scheduledArrivalUtc: new Date(obj.scheduledArrivalUtc).toISOString(),
     estimatedDepartureUtc: isValidIsoTimestamp(obj.estimatedDepartureUtc)
@@ -238,6 +241,10 @@ export function sanitizeSavedJourneys(raw: unknown): Journey[] {
         ? obj.travelerName.trim()
         : "Tracked";
     const routeCodes = [legs[0].originIata, ...legs.map((l) => l.destinationIata)];
+    const travelDate =
+      typeof obj.travelDate === "string"
+        ? (normalizeFlightDate(obj.travelDate) ?? undefined)
+        : undefined;
 
     journeys.push({
       id: obj.id,
@@ -250,6 +257,7 @@ export function sanitizeSavedJourneys(raw: unknown): Journey[] {
         typeof obj.subtitle === "string" && obj.subtitle.trim()
           ? obj.subtitle.trim()
           : routeCodes.join(" → "),
+      ...(travelDate ? { travelDate } : {}),
       legs,
     });
   }

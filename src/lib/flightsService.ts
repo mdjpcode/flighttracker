@@ -3,7 +3,9 @@ import { classifyAirLabsError, mapAirLabsToLeg, type AirLabsFlightItem } from "@
 import { lookupAirportServer } from "@/lib/airportLookup";
 import {
   classifyAviationStackError,
+  collectAvailableFlightDates,
   mapAviationStackToLeg,
+  normalizeFlightDate,
   parseFlightQuery,
   selectBestFlightCandidate,
   type AviationStackFlightItem,
@@ -116,7 +118,8 @@ async function enrichLegWithAdsbLol(leg: FlightLeg): Promise<{ leg: FlightLeg; e
 
 export async function lookupLiveFlight(
   rawFlight: string,
-  forceRefresh = false
+  forceRefresh = false,
+  rawDate?: string | null
 ): Promise<FlightLookupResult> {
   const parsed = parseFlightQuery(rawFlight);
   if (!parsed) {
@@ -129,7 +132,21 @@ export async function lookupLiveFlight(
     };
   }
 
-  const cacheKey = `${parsed.param}:${parsed.value}`;
+  let targetDate: string | undefined;
+  if (rawDate !== undefined && rawDate !== null && rawDate.trim() !== "") {
+    const normalized = normalizeFlightDate(rawDate);
+    if (!normalized) {
+      return {
+        status: 400,
+        body: {
+          error: "Invalid travel date. Use YYYY-MM-DD format (e.g. 2026-12-26).",
+        },
+      };
+    }
+    targetDate = normalized;
+  }
+
+  const cacheKey = `${parsed.param}:${parsed.value}:${targetDate ?? "auto"}`;
   const nowMs = Date.now();
   const cached = flightCache.get(cacheKey);
 
@@ -191,6 +208,7 @@ export async function lookupLiveFlight(
   const promise = resolveFlightAcrossProviders({
     param: parsed.param,
     value: parsed.value,
+    targetDate,
     cacheKey,
     aviationStackKey,
     airLabsKey,
@@ -208,12 +226,13 @@ export async function lookupLiveFlight(
 async function resolveFlightAcrossProviders(args: {
   param: "flight_iata" | "flight_icao";
   value: string;
+  targetDate?: string;
   cacheKey: string;
   aviationStackKey?: string;
   airLabsKey?: string;
   staleEntry?: CacheEntry;
 }): Promise<FlightLookupResult> {
-  const { param, value, cacheKey, aviationStackKey, airLabsKey, staleEntry } = args;
+  const { param, value, targetDate, cacheKey, aviationStackKey, airLabsKey, staleEntry } = args;
 
   const tryStaleFallback = (status: number, message: string): FlightLookupResult => {
     if (staleEntry) {
@@ -238,7 +257,7 @@ async function resolveFlightAcrossProviders(args: {
   let primaryError: { status: number; message: string } | null = null;
 
   if (aviationStackKey) {
-    const asResult = await fetchFromAviationStack(param, value, aviationStackKey);
+    const asResult = await fetchFromAviationStack(param, value, aviationStackKey, targetDate);
     if (asResult.ok) {
       return finalizeSuccess(cacheKey, "aviationstack", asResult.leg, asResult.warnings);
     }
@@ -253,7 +272,7 @@ async function resolveFlightAcrossProviders(args: {
   }
 
   if (airLabsKey) {
-    const alResult = await fetchFromAirLabs(param, value, airLabsKey);
+    const alResult = await fetchFromAirLabs(param, value, airLabsKey, targetDate);
     if (alResult.ok) {
       const warnings = primaryError
         ? [
@@ -328,7 +347,8 @@ type ProviderResult =
 async function fetchFromAviationStack(
   param: "flight_iata" | "flight_icao",
   value: string,
-  apiKey: string
+  apiKey: string,
+  targetDate?: string
 ): Promise<ProviderResult> {
   try {
     const url = `https://api.aviationstack.com/v1/flights?access_key=${encodeURIComponent(
@@ -380,8 +400,21 @@ async function fetchFromAviationStack(
       };
     }
 
-    const best = selectBestFlightCandidate(payload.data);
+    const nowMs = Date.now();
+    const best = selectBestFlightCandidate(payload.data, nowMs, targetDate);
     if (!best) {
+      if (targetDate) {
+        const availableDates = collectAvailableFlightDates(payload.data);
+        const datesNote =
+          availableDates.length > 0
+            ? ` Available live dates: ${availableDates.join(", ")}.`
+            : "";
+        return {
+          ok: false,
+          status: 404,
+          message: `No live record for ${value} on ${targetDate}.${datesNote} Live feeds usually cover 24–48 hours around today; enter times manually for earlier or later dates.`,
+        };
+      }
       return {
         ok: false,
         status: 422,
@@ -396,7 +429,6 @@ async function fetchFromAviationStack(
       lookupAirportServer(destCode),
     ]);
 
-    const nowMs = Date.now();
     const leg = mapAviationStackToLeg(best, {
       nowMs,
       originAirport,
@@ -436,7 +468,8 @@ async function fetchFromAviationStack(
 async function fetchFromAirLabs(
   param: "flight_iata" | "flight_icao",
   value: string,
-  apiKey: string
+  apiKey: string,
+  targetDate?: string
 ): Promise<ProviderResult> {
   try {
     const url = `https://airlabs.co/api/v9/flight?${param}=${encodeURIComponent(
@@ -496,6 +529,14 @@ async function fetchFromAirLabs(
         ok: false,
         status: 422,
         message: `AirLabs returned flight ${value}, but origin/destination codes or timestamps were missing.`,
+      };
+    }
+
+    if (targetDate && leg.flightDate && leg.flightDate !== targetDate) {
+      return {
+        ok: false,
+        status: 404,
+        message: `AirLabs returned ${value} for ${leg.flightDate}, not ${targetDate}. Live feeds usually cover today's flights; enter times manually for other dates.`,
       };
     }
 

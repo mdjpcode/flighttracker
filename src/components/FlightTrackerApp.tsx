@@ -137,6 +137,9 @@ export default function FlightTrackerApp() {
   const [initialLookupFlights, setInitialLookupFlights] = useState<
     [string, string] | undefined
   >(undefined);
+  const [initialLookupDate, setInitialLookupDate] = useState<string | undefined>(
+    undefined
+  );
   const [banner, setBanner] = useState<StatusBanner | null>(null);
   const [mapWarning, setMapWarning] = useState<string | null>(null);
   const [clockNow, setClockNow] = useState<Date | null>(null);
@@ -166,12 +169,16 @@ export default function FlightTrackerApp() {
             shared.flights[0] ?? "",
             shared.flights[1] ?? "",
           ]);
+          if (shared.date) {
+            setInitialLookupDate(shared.date);
+          }
           const results = await Promise.all(
             shared.flights.map(async (code, idx) => {
               try {
-                const res = await fetch(
-                  `/api/flights?flight=${encodeURIComponent(code)}`
-                );
+                const legDate = shared.flightDates?.[idx] ?? shared.date;
+                const params = new URLSearchParams({ flight: code });
+                if (legDate) params.set("date", legDate);
+                const res = await fetch(`/api/flights?${params.toString()}`);
                 const data = (await res.json().catch(() => ({}))) as {
                   leg?: FlightLeg;
                   error?: string;
@@ -185,7 +192,11 @@ export default function FlightTrackerApp() {
                 }
                 return {
                   ok: true as const,
-                  leg: { ...data.leg, id: `${data.leg.flightNumber}-${Date.now()}-${idx}` },
+                  leg: {
+                    ...data.leg,
+                    id: `${data.leg.flightNumber}-${Date.now()}-${idx}`,
+                    flightDate: data.leg.flightDate ?? legDate,
+                  },
                 };
               } catch {
                 return { ok: false as const, code, error: "network error" };
@@ -205,11 +216,13 @@ export default function FlightTrackerApp() {
                   new Date(b.scheduledDepartureUtc).getTime()
               );
             const routeCodes = [legs[0].originIata, ...legs.map((l) => l.destinationIata)];
+            const travelDate = shared.date ?? legs[0]?.flightDate;
             const sharedJourney: Journey = {
               id: `shared-${Date.now()}`,
               travelerName: routeCodes.join(" → "),
               title: routeCodes.join(" → "),
               subtitle: legs.map((l) => l.flightNumber).join(" · "),
+              ...(travelDate ? { travelDate } : {}),
               legs,
             };
             setJourneys([sharedJourney]);
@@ -905,9 +918,13 @@ export default function FlightTrackerApp() {
       const refreshedLegs: FlightLeg[] = await Promise.all(
         currentJourney.legs.map(async (leg) => {
           try {
-            const res = await fetch(
-              `/api/flights?flight=${encodeURIComponent(leg.flightNumber)}&refresh=1`
-            );
+            const targetDate = leg.flightDate ?? currentJourney.travelDate;
+            const params = new URLSearchParams({
+              flight: leg.flightNumber,
+              refresh: "1",
+            });
+            if (targetDate) params.set("date", targetDate);
+            const res = await fetch(`/api/flights?${params.toString()}`);
             const data = (await res.json().catch(() => ({}))) as {
               leg?: FlightLeg;
               source?: string;
@@ -926,6 +943,7 @@ export default function FlightTrackerApp() {
               return {
                 ...data.leg,
                 id: leg.id,
+                flightDate: data.leg.flightDate ?? targetDate,
                 manualRegistration: leg.manualRegistration,
               };
             }
@@ -1151,6 +1169,7 @@ export default function FlightTrackerApp() {
               onOpenGlobe={() => setViewMode("globe")}
               flightsConfigured={flightsConfigured}
               initialLookupFlights={initialLookupFlights}
+              initialLookupDate={initialLookupDate}
               weatherList={weatherList}
               weatherError={weatherError}
               inboundByLegId={inboundByLegId}

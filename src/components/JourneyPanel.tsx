@@ -27,6 +27,10 @@ import {
 import { resolveAirport } from "@/lib/airports";
 import { formatMinutesCompact } from "@/lib/connectionRisk";
 import { CPH_MAP_URL, isKnownGate } from "@/lib/cphTransfer";
+import {
+  buildOfficialCheckLinks,
+  detectJourneyDateWarning,
+} from "@/lib/officialLinks";
 import { getJourneyRefreshStatus } from "@/lib/refreshStatus";
 import type {
   AircraftEnrichment,
@@ -65,6 +69,7 @@ interface JourneyPanelProps {
   onOpenGlobe: () => void;
   flightsConfigured?: boolean;
   initialLookupFlights?: [string, string];
+  initialLookupDate?: string;
   weatherList: AirportWeather[];
   weatherError?: string | null;
   inboundByLegId: Record<string, InboundAircraftStatus | undefined>;
@@ -319,6 +324,7 @@ export default function JourneyPanel({
   onOpenGlobe,
   flightsConfigured = true,
   initialLookupFlights,
+  initialLookupDate,
   weatherList,
   weatherError,
   inboundByLegId,
@@ -366,10 +372,11 @@ export default function JourneyPanel({
           </div>
 
           <JourneySetupForm
-            key={initialLookupFlights?.join("|") ?? "default"}
+            key={`${initialLookupFlights?.join("|") ?? "default"}|${initialLookupDate ?? ""}`}
             onCreate={onCreateJourney}
             flightsConfigured={flightsConfigured}
             initialFlights={initialLookupFlights}
+            initialTravelDate={initialLookupDate}
           />
         </div>
       </div>
@@ -377,11 +384,13 @@ export default function JourneyPanel({
   }
 
   const refreshStatus = getJourneyRefreshStatus(legs, nowMs);
+  const dateWarning = detectJourneyDateWarning(legs);
   const whatsappSummary = buildWhatsAppSummaryText(legs, worstRisk, { nowMs });
   const whatsappUrl = whatsappSummary ? buildWhatsAppUrl(whatsappSummary) : null;
   const lastUpdatedTitle = refreshStatus.lastUpdatedUtc
     ? `Oldest leg synced at ${new Date(refreshStatus.lastUpdatedUtc).toISOString()}`
     : undefined;
+  const displayTravelDate = currentJourney.travelDate ?? legs[0]?.flightDate;
 
   return (
     <div className="flex flex-col gap-4">
@@ -391,8 +400,9 @@ export default function JourneyPanel({
           <h2 className="truncate text-xl font-medium tracking-tight text-md-on-surface">
             {currentJourney.title}
           </h2>
-          <p className="text-xs font-medium text-md-primary">
+          <p className="text-xs font-medium text-md-primary tabular-nums">
             {currentJourney.subtitle}
+            {displayTravelDate ? ` · ${displayTravelDate}` : ""}
           </p>
         </div>
 
@@ -534,6 +544,17 @@ export default function JourneyPanel({
               </button>
             );
           })}
+        </div>
+      )}
+
+      {/* Date Mismatch Warning (guards against cross-day lookup mismatches) */}
+      {dateWarning && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-2xl bg-md-amber-container px-4 py-3 text-xs font-medium text-md-on-amber-container"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-md-amber" />
+          <span className="leading-snug">{dateWarning}</span>
         </div>
       )}
 
@@ -901,7 +922,40 @@ export default function JourneyPanel({
                 </div>
               )}
 
-              <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-md-outline-variant/40 pt-2.5 text-[11px] text-md-on-surface-variant">
+              {/* 1-Tap Official Cross-Check Links */}
+              {(() => {
+                const checkLinks = buildOfficialCheckLinks(leg);
+                if (checkLinks.length === 0) return null;
+                return (
+                  <div
+                    className="mt-3.5 flex flex-wrap items-center gap-1.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <span className="mr-0.5 text-[11px] font-medium text-md-on-surface-variant">
+                      Verify live:
+                    </span>
+                    {checkLinks.map((link) => (
+                      <a
+                        key={link.id}
+                        href={link.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={link.description}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                          link.kind === "airline"
+                            ? "bg-md-primary-container/80 text-md-on-primary-container hover:brightness-110"
+                            : "bg-md-surface-container-highest text-md-on-surface hover:bg-md-secondary-container hover:text-md-on-secondary-container"
+                        }`}
+                      >
+                        <span>{link.label}</span>
+                        <ExternalLink className="h-3 w-3 opacity-75" />
+                      </a>
+                    ))}
+                  </div>
+                );
+              })()}
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-md-outline-variant/40 pt-2.5 text-[11px] text-md-on-surface-variant">
                 <button
                   type="button"
                   onClick={(e) => {
