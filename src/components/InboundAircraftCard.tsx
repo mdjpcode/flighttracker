@@ -105,7 +105,7 @@ function buildSubline(
   }
 
   if (status.reason === "unassigned") {
-    return "Airlines usually assign the tail 2–12 hrs before takeoff";
+    return "Grab the tail number from Flightradar24 to track live";
   }
   if (status.reason === "no_signal") {
     return "May be parked powered off between flights";

@@ -1,4 +1,8 @@
-import { fetchAdsbLolByAircraft, type AdsbLolMatch } from "./adsbLol";
+import {
+  fetchAdsbLolByAircraft,
+  fetchAdsbLolPosition,
+  type AdsbLolMatch,
+} from "./adsbLol";
 import { lookupAircraftEnrichment } from "./aircraftEnrichment";
 import { lookupAirportServer } from "./airportLookup";
 import { findNearestAirport } from "./airports";
@@ -370,17 +374,21 @@ export async function checkInboundAircraft(params: {
   const reg = normalizeRegistration(params.registration);
   const rawHex = params.hex?.trim().toUpperCase() ?? "";
   const hex = HEX_PATTERN.test(rawHex) ? rawHex : undefined;
+  const scheduledCallsign =
+    params.scheduledCallsign?.trim().toUpperCase().replace(/[^A-Z0-9]/g, "") || undefined;
 
-  if (!reg && !hex) {
-    return {
-      state: "unavailable",
-      reason: "unassigned",
-      originIata,
-      headline: "Aircraft not assigned yet",
-      detail:
-        "Airlines usually assign the tail number 2–12 hours before takeoff. Add one below if you know it, or check back closer to departure.",
-      checkedAtUtc,
-    };
+  const missingTailResult: InboundAircraftStatus = {
+    state: "unavailable",
+    reason: "unassigned",
+    originIata,
+    headline: "Tail number not in free feed",
+    detail:
+      "Free flight feeds often omit tail numbers before takeoff. Grab it from Flightradar24 and paste it below to track live.",
+    checkedAtUtc,
+  };
+
+  if (!reg && !hex && !scheduledCallsign) {
+    return missingTailResult;
   }
 
   const origin = await lookupAirportServer(originIata);
@@ -396,7 +404,12 @@ export async function checkInboundAircraft(params: {
     };
   }
 
-  const adsbMatch = await fetchAdsbLolByAircraft({ reg, hex });
+  let adsbMatch =
+    reg || hex ? await fetchAdsbLolByAircraft({ reg, hex }) : null;
+  if (!adsbMatch && !reg && !hex && scheduledCallsign) {
+    adsbMatch = await fetchAdsbLolPosition({ callsign: scheduledCallsign });
+  }
+
   if (adsbMatch) {
     let routeOriginIata: string | undefined;
     let routeDestIata: string | undefined;
@@ -471,6 +484,10 @@ export async function checkInboundAircraft(params: {
   if (reg) {
     const airLabsStatus = await lookupAirLabsByRegistration(reg, origin, nowMs);
     if (airLabsStatus) return airLabsStatus;
+  }
+
+  if (!reg && !hex) {
+    return missingTailResult;
   }
 
   return {

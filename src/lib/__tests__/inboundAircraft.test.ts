@@ -129,14 +129,78 @@ describe("classifyInboundPosition", () => {
 });
 
 describe("checkInboundAircraft unavailable reasons", () => {
-  it("flags unassigned when neither reg nor hex is valid", async () => {
+  it("flags unassigned with honest wording when reg, hex, and callsign are missing", async () => {
     const status = await checkInboundAircraft({
       originIata: "MAN",
       registration: "N/A",
     });
     expect(status.state).toBe("unavailable");
     expect(status.reason).toBe("unassigned");
+    expect(status.headline).toBe("Tail number not in free feed");
+    expect(status.detail).toMatch(/Flightradar24/i);
     expect(status.originIata).toBe("MAN");
+  });
+
+  it("falls back to ADSB.lol callsign lookup when tail and hex are missing", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ac: [
+              {
+                hex: "484F12",
+                flight: "KLM1071 ",
+                r: "PH-EXZ",
+                lat: MAN.lat + 0.004,
+                lon: MAN.lon + 0.004,
+                alt_baro: "ground",
+                gs: 0,
+                track: 90,
+                seen_pos: 2,
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      )
+      // adsbdb route lookup triggered for matched callsign
+      .mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 404 }));
+
+    try {
+      const status = await checkInboundAircraft({
+        originIata: "MAN",
+        registration: "N/A",
+        scheduledCallsign: "KLM1071",
+      });
+      expect(status.state).toBe("at_origin");
+      expect(status.registration).toBe("PH-EXZ");
+      expect(status.headline).toBe("Plane is at Manchester (MAN)");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("returns honest missing-tail wording when callsign fallback also returns empty", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ ac: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+
+    try {
+      const status = await checkInboundAircraft({
+        originIata: "MAN",
+        registration: "N/A",
+        scheduledCallsign: "SAS540",
+      });
+      expect(status.state).toBe("unavailable");
+      expect(status.reason).toBe("unassigned");
+      expect(status.headline).toBe("Tail number not in free feed");
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it("flags no_signal when tail is known but ADSB.lol returns empty", async () => {
