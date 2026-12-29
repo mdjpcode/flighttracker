@@ -30,7 +30,7 @@ import {
 } from "@/lib/connectionRisk";
 import { isKnownGate } from "@/lib/cphTransfer";
 import { computeLegTelemetry } from "@/lib/flightMath";
-import { getJourneyRefreshStatus } from "@/lib/refreshStatus";
+import { getJourneyRefreshStatus, isPastFlight } from "@/lib/refreshStatus";
 import { buildShareQuery, copyShareLink, mergeSharedJourney, parseShareParams } from "@/lib/shareLink";
 import { sanitizeSavedJourneys } from "@/lib/storage";
 import type {
@@ -909,6 +909,13 @@ export default function FlightTrackerApp() {
 
   const handleRefreshJourney = useCallback(async () => {
     if (!currentJourney) return;
+    const now = Date.now();
+    const eligible = computeJourneyLegs(currentJourney.legs, now).filter(
+      (leg) => !isPastFlight(leg, now)
+    );
+    if (!eligible.length) return;
+    const eligibleIds = new Set(eligible.map((leg) => leg.id));
+    const unavailable: string[] = [];
     setIsRefreshing(true);
     setBanner(null);
 
@@ -920,6 +927,7 @@ export default function FlightTrackerApp() {
     try {
       const refreshedLegs: FlightLeg[] = await Promise.all(
         currentJourney.legs.map(async (leg) => {
+          if (!eligibleIds.has(leg.id)) return leg;
           try {
             const targetDate = leg.flightDate ?? airportDate(leg.scheduledDepartureUtc,
               leg.originTimezone ?? resolveAirport(leg.originIata, leg)?.timezone) ?? currentJourney.travelDate;
@@ -963,6 +971,10 @@ export default function FlightTrackerApp() {
                 manualRegistration: leg.manualRegistration,
               };
             }
+            if (res.status === 404) {
+              unavailable.push(leg.flightNumber);
+              return leg;
+            }
             failures.push(
               `${leg.flightNumber}: ${data.error ?? `HTTP ${res.status}`}`
             );
@@ -988,6 +1000,11 @@ export default function FlightTrackerApp() {
       cphForceRefreshRef.current = true;
       setCphTransferRefreshSignal((n) => n + 1);
 
+      if (unavailable.length) {
+        const message = `No live match for ${unavailable.join(", ")} on the saved dates. Keeping saved flight details.`;
+        if (failures.length) failures.push(message);
+        else warnings.push(message);
+      }
       if (failures.length > 0) {
         setBanner({
           tone: "error",
@@ -1003,7 +1020,7 @@ export default function FlightTrackerApp() {
           sourcesUsed.size > 0 ? Array.from(sourcesUsed).join(" + ") : "live feed";
         setBanner({
           tone: "info",
-          message: `Updated ${updatedCount}/${currentJourney.legs.length} flight(s) via ${providerLabel}.`,
+          message: `Updated ${updatedCount}/${eligible.length} flight(s) via ${providerLabel}.`,
         });
       }
     } finally {
@@ -1337,7 +1354,7 @@ export default function FlightTrackerApp() {
                     </p>
                   </div>
 
-                  <button
+                  {!refreshStatus.isPast && <button
                     type="button"
                     onClick={handleRefreshJourney}
                     disabled={isRefreshing}
@@ -1356,7 +1373,7 @@ export default function FlightTrackerApp() {
                       className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`}
                     />
                     <span>{isRefreshing ? "Refreshing…" : "Refresh"}</span>
-                  </button>
+                  </button>}
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">

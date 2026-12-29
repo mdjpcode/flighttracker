@@ -104,3 +104,36 @@ describe("getJourneyRefreshStatus", () => {
     });
   });
 });
+
+describe("past trip refresh", () => {
+  const saved = {
+    scheduledArrivalUtc: "2026-12-26T13:00:00Z",
+    lastUpdatedUtc: "2026-12-26T12:00:00Z",
+    dataSource: "aviationstack" as const,
+  };
+  const now = Date.parse("2026-12-29T09:00:00Z");
+
+  it("shows the saved Dec 26 trip without a stale refresh prompt on Dec 29", () => {
+    expect(getJourneyRefreshStatus([saved, saved], now)).toMatchObject({
+      label: "Past trip", isPast: true, isStale: false,
+    });
+  });
+
+  it("allows a final refresh until 24 hours after a delayed arrival", () => {
+    const delayed = { ...saved, estimatedArrivalUtc: "2026-12-27T01:00:00Z" };
+    const cutoff = Date.parse("2026-12-28T01:00:00Z");
+    expect(getJourneyRefreshStatus([delayed], cutoff - 1).isStale).toBe(true);
+    expect(getJourneyRefreshStatus([delayed], cutoff).isPast).toBe(true);
+  });
+
+  it("uses only the remaining flight to determine freshness", () => {
+    const next = {
+      ...saved,
+      scheduledArrivalUtc: "2026-12-29T11:00:00Z",
+      lastUpdatedUtc: "2026-12-29T08:58:00Z",
+    };
+    expect(getJourneyRefreshStatus([saved, next], now)).toMatchObject({
+      label: "Updated 2m ago", isStale: false,
+    });
+  });
+});

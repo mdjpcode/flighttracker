@@ -435,17 +435,23 @@ export default function JourneyPanel({
                   {city(last.destinationIata, last)}
                 </span>
               </h1>
-              <button
-                id="btn-refresh-flights"
-                className={"refresh " + (refreshStatus.isStale ? "alert" : "")}
-                aria-label="Refresh flights"
-                title={lastUpdatedTitle}
-                disabled={isRefreshing || isOffline}
-                onClick={onRefreshJourney}
-              >
-                <RefreshCw className={isRefreshing ? "animate-spin" : ""} />
-                {isRefreshing ? "Refreshing…" : refreshStatus.label}
-              </button>
+              {refreshStatus.isPast ? (
+                <span className="refresh" title="Live updates ended 24 hours after arrival">
+                  <CalendarDays /> Past trip
+                </span>
+              ) : (
+                <button
+                  id="btn-refresh-flights"
+                  className={"refresh " + (refreshStatus.isStale ? "alert" : "")}
+                  aria-label="Refresh flights"
+                  title={lastUpdatedTitle}
+                  disabled={isRefreshing || isOffline}
+                  onClick={onRefreshJourney}
+                >
+                  <RefreshCw className={isRefreshing ? "animate-spin" : ""} />
+                  {isRefreshing ? "Refreshing…" : refreshStatus.label}
+                </button>
+              )}
             </div>
             <RouteMap legs={legs} open={onOpenGlobe} />
           </div>

@@ -2,7 +2,19 @@ import type { FlightLeg } from "./types";
 
 export const STALE_REFRESH_THRESHOLD_MS = 20 * 60_000;
 
+type Arrival = Partial<Pick<FlightLeg, "scheduledArrivalUtc" | "estimatedArrivalUtc">>;
+
+// Allow a final sync after arrival, including overnight flights and delays.
+export function isPastFlight(leg: Arrival, nowMs: number): boolean {
+  const arrival = Math.max(
+    Date.parse(leg.scheduledArrivalUtc ?? "") || 0,
+    Date.parse(leg.estimatedArrivalUtc ?? "") || 0
+  );
+  return arrival > 0 && nowMs >= arrival + 24 * 60 * 60_000;
+}
+
 export interface RefreshStatusInfo {
+  isPast?: boolean;
   lastUpdatedUtc: string | null;
   ageMinutes: number | null;
   isStale: boolean;
@@ -25,7 +37,7 @@ function formatAgeLabel(ageMs: number): string {
  * trip still flags as needing a refresh after 20 minutes.
  */
 export function getJourneyRefreshStatus(
-  legs: ReadonlyArray<Pick<FlightLeg, "lastUpdatedUtc" | "dataSource">>,
+  legs: ReadonlyArray<Arrival & Pick<FlightLeg, "lastUpdatedUtc" | "dataSource">>,
   nowMs: number = Date.now()
 ): RefreshStatusInfo {
   if (legs.length === 0) {
@@ -38,10 +50,22 @@ export function getJourneyRefreshStatus(
     };
   }
 
-  const hasLiveSource = legs.some((leg) => Boolean(leg.dataSource));
+  const refreshable = legs.filter((leg) => !isPastFlight(leg, nowMs));
+  if (!refreshable.length) {
+    return {
+      isPast: true,
+      lastUpdatedUtc: null,
+      ageMinutes: null,
+      isStale: false,
+      isManualOnly: legs.every((leg) => !leg.dataSource),
+      label: "Past trip",
+    };
+  }
+
+  const hasLiveSource = refreshable.some((leg) => Boolean(leg.dataSource));
   const validMs: number[] = [];
 
-  for (const leg of legs) {
+  for (const leg of refreshable) {
     if (!leg.lastUpdatedUtc) continue;
     const ms = new Date(leg.lastUpdatedUtc).getTime();
     if (Number.isFinite(ms)) validMs.push(ms);
