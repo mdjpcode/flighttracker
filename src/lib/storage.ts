@@ -212,9 +212,11 @@ function sanitizeLeg(raw: unknown): FlightLeg | null {
         ? obj.cruiseSpeedKts
         : 480,
     livePosition: sanitizeLivePosition(obj.livePosition),
+    statusDetail: obj.statusDetail === "gate_closed" || obj.statusDetail === "possible_cancellation"
+      ? obj.statusDetail : undefined,
     pendingLiveLookup: obj.pendingLiveLookup === true || undefined,
     dataSource:
-      rawDataSource === "aviationstack" || rawDataSource === "airlabs"
+      rawDataSource === "aviationstack" || rawDataSource === "airlabs" || rawDataSource === "aerodatabox"
         ? rawDataSource
         : undefined,
     lastUpdatedUtc: isValidIsoTimestamp(obj.lastUpdatedUtc)

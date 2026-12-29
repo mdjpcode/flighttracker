@@ -235,6 +235,8 @@ function TripHeader({ add, share }: { add?: () => void; share?: () => void }) {
 }
 
 function statusOf(leg: ComputedLeg) {
+  if (leg.statusDetail === "gate_closed") return ["alert", "Gate closed"];
+  if (leg.statusDetail === "possible_cancellation") return ["alert", "Possible cancellation"];
   const delay = leg.effectiveDelayMinutes;
   switch (leg.status) {
     case "diverted":
@@ -262,7 +264,7 @@ function statusOf(leg: ComputedLeg) {
         ? ["warning", "Delayed +" + delay + " min"]
         : leg.status === "delayed"
           ? ["warning", "Delayed"]
-          : leg.dataSource
+          : leg.dataSource && leg.dataSource !== "aerodatabox"
             ? ["good", "On time"]
             : ["", "Scheduled"];
   }

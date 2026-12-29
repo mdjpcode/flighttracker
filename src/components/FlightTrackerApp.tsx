@@ -980,6 +980,7 @@ export default function FlightTrackerApp() {
               }
               updatedCount += 1;
               if (data.source?.startsWith("airlabs")) sourcesUsed.add("AirLabs");
+              else if (data.source?.startsWith("aerodatabox")) sourcesUsed.add("AeroDataBox");
               else if (data.source?.startsWith("aviationstack")) {
                 sourcesUsed.add("AviationStack");
               }
@@ -1062,7 +1063,7 @@ export default function FlightTrackerApp() {
       : null);
 
   const flightsConfigured = health
-    ? health.aviationStackConfigured || health.airLabsConfigured
+    ? health.aviationStackConfigured || health.airLabsConfigured || health.aeroDataBoxConfigured
     : true;
 
   const isGlobeView = viewMode === "globe";

@@ -9,12 +9,14 @@ describe("/api/flights route", () => {
 
   beforeEach(() => {
     resetFlightsCache();
+    vi.stubEnv("AERODATABOX_API_KEY", undefined);
     process.env.AVIATIONSTACK_API_KEY = "test_secret_key_xyz";
     delete process.env.AIRLABS_API_KEY;
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     if (originalAsKey === undefined) {
       delete process.env.AVIATIONSTACK_API_KEY;
     } else {

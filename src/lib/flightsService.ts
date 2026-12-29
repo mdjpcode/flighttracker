@@ -1,3 +1,4 @@
+import { fetchFromAeroDataBox } from "@/lib/aeroDataBox";
 import { fetchAdsbLolPosition, resetAdsbLolCache } from "@/lib/adsbLol";
 import { classifyAirLabsError, mapAirLabsToLeg, type AirLabsFlightItem } from "@/lib/airLabs";
 import { lookupAirportServer } from "@/lib/airportLookup";
@@ -24,13 +25,13 @@ interface CacheEntry {
   expiresAt: number;
 }
 
-export type FlightLookupSource =
-  | "aviationstack"
-  | "aviationstack-cache"
-  | "aviationstack-stale"
-  | "airlabs"
-  | "airlabs-cache"
-  | "airlabs-stale";
+export type FlightLookupSource = `${FlightDataSource}${"" | "-cache" | "-stale"}`;
+
+const providerNames = {
+  aviationstack: "AviationStack",
+  airlabs: "AirLabs",
+  aerodatabox: "AeroDataBox",
+};
 
 export interface FlightLookupResult {
   status: number;
@@ -125,7 +126,8 @@ async function enrichLegWithAdsbLol(leg: FlightLeg): Promise<{ leg: FlightLeg; e
 export async function lookupLiveFlight(
   rawFlight: string,
   forceRefresh = false,
-  rawDate?: string | null
+  rawDate?: string | null,
+  automatic = false
 ): Promise<FlightLookupResult> {
   const parsed = parseFlightQuery(rawFlight);
   if (!parsed) {
@@ -197,12 +199,13 @@ export async function lookupLiveFlight(
 
   const aviationStackKey = process.env.AVIATIONSTACK_API_KEY?.trim();
   const airLabsKey = process.env.AIRLABS_API_KEY?.trim();
-  if (!aviationStackKey && !airLabsKey) {
+  const aeroDataBoxKey = process.env.AERODATABOX_API_KEY?.trim();
+  if (!aviationStackKey && !airLabsKey && !aeroDataBoxKey) {
     return {
       status: 503,
       body: {
         error:
-          "Neither AVIATIONSTACK_API_KEY nor AIRLABS_API_KEY is configured on the server. Add one to Vercel Environment Variables (or .env.local) and redeploy.",
+          "No flight provider configured. Add AERODATABOX_API_KEY, AVIATIONSTACK_API_KEY or AIRLABS_API_KEY to Vercel Environment Variables (or .env.local) and redeploy.",
       },
     };
   }
@@ -223,7 +226,9 @@ export async function lookupLiveFlight(
     cacheKey,
     aviationStackKey,
     airLabsKey,
+    aeroDataBoxKey,
     manualRefresh: forceRefresh,
+    datedSearch: Boolean(targetDate && !automatic),
     staleEntry: cached,
   });
   inflightRequests.set(cacheKey, promise);
@@ -251,7 +256,9 @@ async function resolveFlightAcrossProviders(args: {
   cacheKey: string;
   aviationStackKey?: string;
   airLabsKey?: string;
+  aeroDataBoxKey?: string;
   manualRefresh: boolean;
+  datedSearch: boolean;
   staleEntry?: CacheEntry;
 }): Promise<FlightLookupResult> {
   const { param, value, targetDate, cacheKey, aviationStackKey, airLabsKey, staleEntry } = args;
@@ -276,19 +283,22 @@ async function resolveFlightAcrossProviders(args: {
     return { status, body: { error: message } };
   };
 
-  // Save AviationStack for manual refresh and missing AirLabs records.
+  // Use date-specific schedules for planning and conserve units on travel day.
   const providers: FlightDataSource[] = args.manualRefresh
-    ? ["aviationstack", "airlabs"]
-    : ["airlabs", "aviationstack"];
+    ? ["aviationstack", "aerodatabox", "airlabs"]
+    : args.datedSearch
+      ? ["aerodatabox", "airlabs", "aviationstack"]
+      : ["airlabs", "aerodatabox", "aviationstack"];
+  const keys = { aviationstack: aviationStackKey, airlabs: airLabsKey, aerodatabox: args.aeroDataBoxKey };
   let failure: { status: number; message: string } | undefined;
   for (const provider of providers) {
-    const stack = provider === "aviationstack";
-    const key = stack ? aviationStackKey : airLabsKey;
+    const key = keys[provider];
     if (!key || Date.now() < (retryAfter.get(provider) ?? 0)) continue;
-
-    const lookup = stack ? fetchFromAviationStack : fetchFromAirLabs;
-    const result = await lookup(param, value, key, targetDate);
-    const name = stack ? "AviationStack" : "AirLabs";
+    const name = providerNames[provider];
+    const lookup = provider === "aviationstack" ? fetchFromAviationStack : fetchFromAirLabs;
+    const result: ProviderResult = provider === "aerodatabox"
+      ? await fetchFromAeroDataBox(value, key, targetDate)
+      : await lookup(param, value, key, targetDate);
     if (result.ok) {
       const warnings = failure
         ? [`${failure.message} Served via ${name}.`, ...result.warnings]
@@ -296,7 +306,7 @@ async function resolveFlightAcrossProviders(args: {
       return finalizeSuccess(cacheKey, provider, result.leg, warnings);
     }
     if (result.status === 429) {
-      const cooldown = result.monthlyLimit ? 6 * 60 * 60_000 : 60_000;
+      const cooldown = "monthlyLimit" in result && result.monthlyLimit ? 6 * 60 * 60_000 : 60_000;
       retryAfter.set(provider, Date.now() + cooldown);
     }
     failure = {
@@ -333,7 +343,7 @@ async function finalizeSuccess(
   const warnings = [...initialWarnings];
   if (leg.status === "in_flight" && !leg.livePosition) {
     warnings.push(
-      `No live GPS position from ${provider === "airlabs" ? "AirLabs" : "AviationStack"} or ADSB.lol yet; showing schedule-based progress.`
+      `No live GPS position from ${providerNames[provider]} or ADSB.lol yet; showing schedule-based progress.`
     );
   } else if (enriched) {
     warnings.push("Live 3D position enriched via ADSB.lol (ODbL 1.0).");

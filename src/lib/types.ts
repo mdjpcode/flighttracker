@@ -33,7 +33,7 @@ export interface Airport {
 }
 
 export type LivePositionSource = "aviationstack" | "airlabs" | "adsb.lol";
-export type FlightDataSource = "aviationstack" | "airlabs";
+export type FlightDataSource = "aviationstack" | "airlabs" | "aerodatabox";
 
 export interface LivePosition {
   lat: number;
@@ -84,6 +84,7 @@ export interface FlightLeg {
   livePosition?: LivePosition;
   /** User opted in to trying live updates for this manually saved flight. */
   pendingLiveLookup?: boolean;
+  statusDetail?: "gate_closed" | "possible_cancellation";
   dataSource?: FlightDataSource;
   lastUpdatedUtc?: string;
 }
@@ -278,6 +279,7 @@ export interface CphTransferInfo {
 export interface HealthStatus {
   aviationStackConfigured: boolean;
   airLabsConfigured: boolean;
+  aeroDataBoxConfigured: boolean;
   adsbLolKeyConfigured: boolean;
   cphApiConfigured: boolean;
   cesiumIonConfigured: boolean;
