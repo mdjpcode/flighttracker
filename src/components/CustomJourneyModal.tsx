@@ -36,7 +36,7 @@ export default function CustomJourneyModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="my-4 w-full max-w-xl rounded-[28px] bg-md-surface-container-high p-6 shadow-2xl">
+      <div className="trip-form my-4 w-full max-w-xl rounded-[28px] bg-md-surface-container-high p-6 shadow-2xl">
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <Plane className="h-5 w-5 text-md-primary" />

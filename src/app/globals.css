@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
-@theme inline {
-  --font-sans: var(--font-roboto), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-roboto-mono), ui-monospace, SFMono-Regular, monospace;
+@theme {
+  --font-sans: Inter, ui-sans-serif, system-ui, sans-serif;
+  --font-mono:  ui-monospace, SFMono-Regular, monospace;
 
   /* Material Design 3 (Dark) Tonal Color Roles */
   --color-md-surface: #111318;

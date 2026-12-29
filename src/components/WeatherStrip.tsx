@@ -3,6 +3,7 @@
 import {
   AlertTriangle,
   Cloud,
+  CloudSun,
   CloudFog,
   CloudLightning,
   CloudRain,
@@ -19,7 +20,7 @@ interface WeatherStripProps {
   weatherError?: string | null;
 }
 
-function WeatherIcon({ condition }: { condition: string }) {
+export function WeatherIcon({ condition }: { condition: string }) {
   const lower = condition.toLowerCase();
   if (lower.includes("thunder")) return <CloudLightning className="h-4 w-4 text-md-amber" />;
   if (lower.includes("snow") || lower.includes("hail") || lower.includes("sleet")) {
@@ -31,6 +32,7 @@ function WeatherIcon({ condition }: { condition: string }) {
   if (lower.includes("fog") || lower.includes("mist") || lower.includes("haze")) {
     return <CloudFog className="h-4 w-4 text-md-on-surface-variant" />;
   }
+  if (lower.includes("partly")) return <CloudSun />;
   if (lower.includes("clear")) return <Sun className="h-4 w-4 text-md-amber" />;
   return <Cloud className="h-4 w-4 text-md-on-surface-variant" />;
 }

@@ -1,18 +1,6 @@
 import type { Metadata, Viewport } from "next";
-import { Roboto, Roboto_Mono } from "next/font/google";
 import "./globals.css";
-
-const roboto = Roboto({
-  subsets: ["latin"],
-  variable: "--font-roboto",
-  display: "swap",
-});
-
-const robotoMono = Roboto_Mono({
-  subsets: ["latin"],
-  variable: "--font-roboto-mono",
-  display: "swap",
-});
+import "./dashboard.css";
 
 export const metadata: Metadata = {
   title: "MAN ↔ PLQ Flight Tracker",
@@ -45,7 +33,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${roboto.variable} ${robotoMono.variable} dark`}>
+    <html lang="en">
       <body className="bg-md-surface font-sans text-md-on-surface antialiased">
         {children}
       </body>

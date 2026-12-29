@@ -1,0 +1,1462 @@
+@font-face {
+  font-family: Inter;
+  src: url(/inter.woff2) format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+html {
+  color-scheme: dark;
+  --bg: #08111f;
+  --card: #111e30;
+  --lift: #19293e;
+  --line: #24344a;
+  --lightline: #2e415b;
+  --text: #f5f8ff;
+  --muted: #a2b3ca;
+  --accent: #6cc8ff;
+  --key: #5dbdff;
+  --onkey: #05213a;
+  --positive: #65e6bc;
+  --posbg: #123b39;
+  --amber: #ffca6c;
+  --ambg: #483522;
+  --neg: #ff9788;
+  --negbg: #49262d;
+  --sea: #0a1a30;
+  --water: #12345b;
+  --land1: #255584;
+  --land2: #163153;
+  --coast: #376592;
+  --stars: #fed59d;
+  --maptext: #cbdff7;
+  --route: #61d7ff;
+  --route2: #d4edff;
+  --link: #6599bf;
+  --cloud: #e0eeff;
+  --shade: 0 7px 28px #01091a14;
+}
+html.light {
+  color-scheme: light;
+  --bg: #f2f6fa;
+  --card: white;
+  --lift: #edf3f9;
+  --line: #dae4ee;
+  --lightline: #c4d5e6;
+  --text: #142840;
+  --muted: #51667d;
+  --accent: #075fad;
+  --key: #146bc5;
+  --onkey: #fff;
+  --positive: #087653;
+  --posbg: #e0f7ee;
+  --amber: #8b5000;
+  --ambg: #fff1cd;
+  --neg: #b03325;
+  --negbg: #ffebe7;
+  --sea: #d9ecfa;
+  --water: #b6dafa;
+  --land1: #fff;
+  --land2: #e6f2fb;
+  --coast: #9cbdda;
+  --stars: #397caf;
+  --maptext: #3b5976;
+  --route: #0073e5;
+  --route2: #235f93;
+  --link: #76a1c7;
+  --cloud: #768fa8;
+  --shade: 0 8px 20px #324e7108;
+}
+.dashboard {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    14px/1.4 Inter,
+    Arial,
+    sans-serif;
+  letter-spacing: -0.015em;
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+}
+.dashboard {
+  button,
+  a,
+  input,
+  select {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+  }
+  button,
+  a {
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button {
+    background: none;
+    border: none;
+    padding: 0;
+    font-weight: 560;
+  }
+  a {
+    text-decoration: none;
+  }
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+  button,
+  a {
+    transition:
+      background 0.15s,
+      color 0.15s,
+      transform 0.15s;
+  }
+  button:active {
+    transform: scale(0.985);
+  }
+  h1,
+  h2,
+  h3,
+  p {
+    margin: 0;
+  }
+  svg {
+    display: block;
+    flex-shrink: 0;
+  }
+  button svg,
+  summary svg,
+  span svg {
+    width: 18px;
+    height: 18px;
+  }
+  b,
+  strong {
+    font-weight: 630;
+  }
+  small {
+    font-size: 13px;
+    color: var(--muted);
+    font-weight: 465;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  .row,
+  .between,
+  .pill,
+  .button,
+  .icon,
+  .brand,
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .between {
+    justify-content: space-between;
+  }
+  .button,
+  .icon,
+  .pill,
+  .status {
+    justify-content: center;
+    white-space: nowrap;
+  }
+  .stack {
+    display: grid;
+    gap: 14px;
+  }
+  .wrap {
+    max-width: 1120px;
+    width: calc(100% - 96px);
+    margin-inline: auto;
+  }
+  .icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    color: var(--muted);
+  }
+  .icon svg {
+    width: 20px;
+    height: 20px;
+  }
+  .button {
+    border-radius: 11px;
+    padding: 0 16px;
+    min-height: 42px;
+    background: var(--lift);
+    font-size: 14px;
+    font-weight: 580;
+  }
+  .button.primary {
+    background: var(--key);
+    color: var(--onkey);
+    font-weight: 650;
+  }
+  .button.ghost {
+    background: none;
+  }
+  @media (hover: hover) {
+    .button:hover,
+    .icon:hover,
+    .close:hover {
+      background: var(--line);
+      color: var(--text);
+    }
+    .button.primary:hover {
+      filter: brightness(1.09);
+      background: var(--key);
+      color: var(--onkey);
+    }
+    .leg:hover,
+    .detail:hover,
+    .action:hover {
+      background: color-mix(in srgb, var(--lift) 50%, transparent);
+    }
+  }
+  header {
+    position: relative;
+    z-index: 2;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
+  }
+  header .wrap {
+    height: 74px;
+  }
+  .brand {
+    font-weight: 710;
+    font-size: 20px;
+    letter-spacing: -0.05em;
+    gap: 11px;
+  }
+  .brand svg {
+    width: 35px;
+    height: 35px;
+  }
+  .nav {
+    gap: 13px;
+  }
+  .sep {
+    width: 1px;
+    height: 20px;
+    background: var(--line);
+  }
+  .new {
+    padding-inline: 10px;
+  }
+  .route {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background: linear-gradient(
+      120deg,
+      var(--bg) 12%,
+      var(--sea) 50%,
+      var(--water)
+    );
+  }
+  .route .wrap {
+    height: 314px;
+    display: flex;
+    align-items: center;
+    position: relative;
+  }
+  .cartography {
+    width: 67%;
+    position: absolute;
+    right: -3%;
+    top: 50%;
+    transform: translateY(-50%);
+    aspect-ratio: 2.5;
+    z-index: -2;
+  }
+  .base,
+  .paths,
+  .names {
+    position: absolute;
+    inset: 0;
+  }
+  .base > svg,
+  .paths {
+    width: 100%;
+    height: 100%;
+    display: block;
+    overflow: visible;
+  }
+  .base:before {
+    content: "";
+    position: absolute;
+    inset: -65% -40%;
+    background: radial-gradient(
+      ellipse at 49% 42%,
+      var(--water),
+      var(--sea) 74%
+    );
+    z-index: -1;
+  }
+  .lights {
+    opacity: 0.67;
+  }
+  .light .lights {
+    opacity: 0.32;
+  }
+  .route:after,
+  .route:before {
+    content: "";
+    z-index: -1;
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .route:after {
+    background:
+      linear-gradient(0deg, var(--bg) 0%, transparent 25%),
+      linear-gradient(
+        90deg,
+        var(--bg) 0%,
+        var(--bg) calc(50% - 250px),
+        transparent calc(50% - 55px)
+      );
+  }
+  .route:before {
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg) 42%, transparent),
+      transparent 40%
+    );
+  }
+  .place,
+  .geo {
+    position: absolute;
+    transform: translate(-50%, 0);
+    white-space: nowrap;
+  }
+  .place {
+    color: var(--text);
+    text-shadow:
+      0 1px 8px var(--sea),
+      0 0 3px var(--sea);
+    font-size: 17px;
+    font-weight: 730;
+    letter-spacing: 0.02em;
+    margin-top: 11px;
+  }
+  .geo {
+    color: var(--maptext);
+    opacity: 0.57;
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    font-weight: 550;
+    text-transform: uppercase;
+  }
+  .sea {
+    font-style: italic;
+    text-transform: none;
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    font-weight: 450;
+  }
+  .flown,
+  .togo {
+    fill: none;
+    stroke-linecap: round;
+    stroke-width: 3;
+    vector-effect: non-scaling-stroke;
+  }
+  .flown {
+    stroke: var(--route);
+    filter: drop-shadow(0 1px 7px #2eb3ff88);
+  }
+  .togo {
+    stroke: var(--route2);
+    stroke-dasharray: 5 7;
+    stroke-width: 2.2;
+  }
+  .dot {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    width: 13px;
+    height: 13px;
+    border: 3px solid var(--route2);
+    background: var(--sea);
+    border-radius: 100%;
+    box-shadow: 0 0 0 6px #bde7ff22;
+  }
+  .orig {
+    background: var(--route);
+    border-color: var(--route);
+    box-shadow: 0 0 0 6px #3bc6ff2b;
+  }
+  .jet {
+    position: absolute;
+    left: 38.25%;
+    top: 31.15%;
+    transform: translate(-50%, -50%) rotate(-8deg);
+    width: 41px;
+    height: 41px;
+    color: white;
+    filter: drop-shadow(0 0 8px #0084ff) drop-shadow(0 0 15px #4bcaff);
+  }
+  html.light & .jet {
+    color: #0657a3;
+    filter: drop-shadow(0 1px 3px white);
+  }
+  .hero {
+    padding-bottom: 7px;
+  }
+  .date {
+    font-weight: 540;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+    font-size: 15px;
+  }
+  .date svg {
+    width: 16px;
+    height: 16px;
+  }
+  h1 {
+    font-size: clamp(35px, 3.14vw, 47px);
+    font-weight: 660;
+    letter-spacing: -0.055em;
+    line-height: 1.12;
+  }
+  h1 span {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    margin-top: 3px;
+  }
+  h1 svg {
+    height: 0.9em;
+    width: 0.9em;
+    color: var(--accent);
+    stroke-width: 1.8;
+  }
+  .refresh {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 15px 0 0 -6px;
+    min-height: 38px;
+    padding: 0 6px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 510;
+    color: var(--muted);
+  }
+  .refresh svg {
+    color: var(--accent);
+    width: 16px;
+    height: 16px;
+  }
+  .refresh:hover {
+    color: var(--text);
+  }
+  .board {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 24px;
+    grid-template-areas: "flights transfer" "flights weather";
+    margin-top: -16px;
+    position: relative;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 23px;
+    box-shadow: var(--shade);
+    overflow: hidden;
+  }
+  .flights {
+    grid-area: flights;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .transfer {
+    grid-area: transfer;
+    --tone: var(--positive);
+    --surface: var(--posbg);
+    background: linear-gradient(
+      115deg,
+      color-mix(in srgb, var(--surface) 32%, var(--card)),
+      var(--card) 70%
+    );
+  }
+  .held {
+    --tone: var(--amber);
+    --surface: var(--ambg);
+  }
+  .risk {
+    --tone: var(--neg);
+    --surface: var(--negbg);
+  }
+  .weather {
+    grid-area: weather;
+  }
+  h2 {
+    font-size: 19px;
+    letter-spacing: -0.034em;
+    font-weight: 650;
+  }
+  .inside {
+    padding: 23px 25px 0;
+  }
+  .pill,
+  .status {
+    width: fit-content;
+    font-size: 13px;
+    letter-spacing: -0.015em;
+    font-weight: 600;
+    gap: 6px;
+  }
+  .pill {
+    background: var(--surface);
+    color: var(--tone);
+    border-radius: 50px;
+    padding: 5px 10px;
+  }
+  .pill svg {
+    width: 15px;
+    height: 15px;
+    stroke-width: 2.3;
+  }
+  .transferdata {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 16px;
+    margin: 22px 0;
+  }
+  .gates {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .gates > svg {
+    color: var(--muted);
+    width: 21px;
+    margin-top: 17px;
+  }
+  .gate {
+    display: flex;
+    align-items: start;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .gate b {
+    font-size: 26px;
+    letter-spacing: -0.04em;
+    font-weight: 630;
+    line-height: 1.13;
+  }
+  .wait {
+    font-size: 48px;
+    letter-spacing: -0.065em;
+    line-height: 1.03;
+    color: var(--tone);
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .wait span {
+    font-size: 0.54em;
+    letter-spacing: -0.04em;
+    font-weight: 560;
+    margin-left: 5px;
+  }
+  .detail {
+    padding: 18px 25px;
+    width: 100%;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 500;
+    position: relative;
+    gap: 4px;
+  }
+  .detail:before {
+    content: "";
+    background: var(--line);
+    height: 1px;
+    position: absolute;
+    top: 0;
+    left: 25px;
+    right: 25px;
+  }
+  .detail .row {
+    gap: 7px;
+  }
+  .detail > svg {
+    color: var(--accent);
+  }
+  .detail b {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .detail span > svg {
+    width: 17px;
+    height: 17px;
+  }
+  .flights > .between {
+    border-bottom: 1px solid var(--line);
+    padding: 22px 27px;
+  }
+  .leg {
+    padding: 24px 27px;
+    width: 100%;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: stretch;
+    text-align: left;
+  }
+  .leg + .leg {
+    border-top: 1px solid var(--line);
+  }
+  .flightid {
+    font-size: 16px;
+    font-weight: 680;
+    letter-spacing: -0.02em;
+    gap: 10px;
+  }
+  .flightid small {
+    font-weight: 480;
+    font-size: 14px;
+  }
+  .leg .between > .row:last-child {
+    gap: 15px;
+  }
+  .leg .between > .row:last-child > svg {
+    color: var(--muted);
+    width: 18px;
+    height: 18px;
+  }
+  .status {
+    color: var(--accent);
+    gap: 7px;
+    font-weight: 565;
+    font-size: 14px;
+  }
+  .status.good {
+    color: var(--positive);
+  }
+  .status:before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    background: currentColor;
+    border-radius: 100%;
+  }
+  .stops {
+    display: grid;
+    grid-template-columns: 1fr 1.1fr 1fr;
+    align-items: center;
+    margin-top: 20px;
+    gap: 10px;
+  }
+  .stops > span:last-child {
+    text-align: right;
+  }
+  .city {
+    display: block;
+    font-size: 15px;
+    font-weight: 480;
+    margin-top: 4px;
+    color: var(--muted);
+  }
+  .time {
+    font-weight: 630;
+    font-size: 34px;
+    line-height: 1.14;
+    letter-spacing: -0.045em;
+    display: block;
+  }
+  .line {
+    display: block;
+    position: relative;
+    background: var(--lightline);
+    width: 100%;
+    height: 2px;
+    border-radius: 5px;
+  }
+  .line:after,
+  .line:before {
+    content: "";
+    position: absolute;
+    top: -3px;
+    width: 8px;
+    height: 8px;
+    background: var(--lightline);
+    border-radius: 50%;
+  }
+  .line:after {
+    right: 0;
+  }
+  .line.live:before {
+    background: var(--accent);
+  }
+  .line.live .progress {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 57%;
+    background: var(--accent);
+  }
+  .line svg {
+    height: 23px;
+    width: 23px;
+    position: absolute;
+    top: 1px;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    color: var(--muted);
+    background: var(--card);
+    box-sizing: content-box;
+    padding-inline: 5px;
+  }
+  .live svg {
+    color: var(--accent);
+    left: 57%;
+  }
+  .line small {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    top: 18px;
+    font-size: 13px;
+    letter-spacing: 0;
+  }
+  .stops > span:nth-child(2) {
+    padding-bottom: 17px;
+  }
+  .legsmeta {
+    margin-top: 16px;
+  }
+  .legsmeta span {
+    font-size: 13px;
+    font-weight: 480;
+    color: var(--muted);
+  }
+  .legsmeta span b {
+    color: var(--text);
+  }
+  .weather {
+    padding: 20px 25px;
+  }
+  .weather h2 {
+    margin-bottom: 14px;
+  }
+  .wx {
+    display: grid;
+    grid-template-columns: 1fr auto 94px;
+    align-items: center;
+    height: 40px;
+    font-weight: 535;
+    font-size: 14px;
+  }
+  .wx .row {
+    justify-content: flex-end;
+  }
+  .wx small {
+    font-size: 14px;
+  }
+  .wx svg {
+    width: 21px;
+    height: 21px;
+    color: var(--cloud);
+  }
+  .wx .lucide-cloud-sun {
+    color: #f6bb57;
+  }
+  footer {
+    padding: 22px 0 30px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  footer button {
+    color: var(--accent);
+    padding-block: 10px;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  @media (max-width: 1080px) {
+    .wrap {
+      width: calc(100% - 56px);
+    }
+    .board {
+      gap: 16px;
+      grid-template-columns: 1.22fr 1fr;
+    }
+    .inside,
+    .detail,
+    .weather,
+    .leg,
+    .flights > .between {
+      padding-inline: 20px;
+    }
+    .gates {
+      gap: 10px;
+    }
+    .time {
+      font-size: 31px;
+    }
+    .flightid small {
+      display: none;
+    }
+    .route .wrap {
+      height: 270px;
+    }
+    .wait {
+      font-size: 43px;
+    }
+    .transferdata {
+      gap: 9px;
+    }
+  }
+  @media (max-width: 850px) {
+    .wrap {
+      width: calc(100% - 32px);
+      max-width: 550px;
+    }
+    .sep,
+    .nav .new span,
+    .desktop,
+    .legsmeta,
+    .flightid small,
+    .date > svg {
+      display: none;
+    }
+    .nav {
+      gap: 2px;
+    }
+    header .wrap {
+      height: 59px;
+    }
+    .brand {
+      font-size: 17px;
+      gap: 7px;
+    }
+    .brand svg {
+      width: 28px;
+      height: 28px;
+    }
+    .new {
+      color: var(--text);
+      width: 42px;
+      padding: 0;
+    }
+    .new svg {
+      width: 21px;
+      height: 21px;
+    }
+    header .primary {
+      padding: 0 12px;
+      margin-left: 5px;
+      gap: 6px;
+      min-height: 36px;
+      font-size: 13px;
+    }
+    header .primary svg {
+      width: 16px;
+      height: 16px;
+    }
+    .route .wrap {
+      display: block;
+      height: auto;
+      padding-top: 17px;
+      isolation: initial;
+    }
+    .hero {
+      padding: 0;
+    }
+    .date {
+      font-size: 13px;
+      margin-bottom: 5px;
+    }
+    h1 {
+      font-size: clamp(21px, 6.6vw, 29px);
+      letter-spacing: -0.05em;
+      line-height: 1.2;
+    }
+    h1 span {
+      display: inline-flex;
+      vertical-align: baseline;
+      gap: 8px;
+      margin: 0;
+    }
+    h1 svg {
+      align-self: center;
+      transform: translateY(0.05em);
+      width: 0.85em;
+    }
+    .refresh {
+      font-size: 12px;
+      gap: 5px;
+      position: absolute;
+      right: -5px;
+      top: 7px;
+      margin: 0;
+      min-height: 40px;
+    }
+    .refresh svg {
+      width: 14px;
+      height: 14px;
+    }
+    .cartography {
+      position: relative;
+      top: 0;
+      right: 0;
+      width: calc(100% + 32px);
+      margin: 0 -16px;
+      transform: none;
+      aspect-ratio: 2.5;
+    }
+    .route:before {
+      background: linear-gradient(
+        180deg,
+        var(--bg) 0%,
+        var(--bg) 18%,
+        transparent 46%
+      );
+    }
+    .route:after {
+      background: linear-gradient(0deg, var(--bg), transparent 23%);
+    }
+    .place {
+      font-size: 13px;
+      margin-top: 10px;
+    }
+    .geo {
+      font-size: 7px;
+    }
+    .sea {
+      font-size: 10px;
+    }
+    .jet {
+      width: 28px;
+      height: 28px;
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-width: 2px;
+      box-shadow: 0 0 0 4px #bde7ff22;
+    }
+    .orig {
+      box-shadow: 0 0 0 4px #3bc6ff35;
+    }
+    .flown {
+      stroke-width: 2.5;
+    }
+    .togo {
+      stroke-width: 1.8;
+      stroke-dasharray: 3 5;
+    }
+    .board {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      margin-top: 0;
+    }
+    .card {
+      border-radius: 18px;
+    }
+    .inside {
+      padding: 16px 17px 0;
+    }
+    .transferdata {
+      margin: 15px 0 17px;
+    }
+    .wait {
+      font-size: 43px;
+    }
+    .gates {
+      gap: 12px;
+    }
+    .gate b {
+      font-size: 23px;
+    }
+    .gate small {
+      font-size: 12px;
+    }
+    .gates > svg {
+      width: 18px;
+    }
+    .gate {
+      gap: 1px;
+    }
+    h2 {
+      font-size: 16px;
+    }
+    .pill {
+      font-size: 12px;
+      padding: 4px 8px;
+      gap: 4px;
+    }
+    .pill svg {
+      width: 14px;
+      height: 14px;
+    }
+    .detail {
+      padding: 14px 17px;
+      font-size: 12px;
+    }
+    .detail:before {
+      left: 17px;
+      right: 17px;
+    }
+    .detail .row {
+      gap: 5px;
+    }
+    .detail span > svg {
+      height: 16px;
+      width: 16px;
+    }
+    .flights > .between {
+      border: none;
+      padding: 0 2px 10px;
+    }
+    .flights.card {
+      background: none;
+      border: none;
+      box-shadow: none;
+      border-radius: 0;
+      padding: 3px 0 0;
+    }
+    .flights small {
+      font-size: 12px;
+    }
+    .leg {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 15px 17px 16px;
+    }
+    .leg + .leg {
+      margin-top: 10px;
+    }
+    .flightid {
+      font-size: 15px;
+      gap: 7px;
+    }
+    .flightid small {
+      display: inline;
+      font-size: 12px;
+    }
+    .status {
+      font-size: 12px;
+      gap: 5px;
+    }
+    .status:before {
+      width: 6px;
+      height: 6px;
+    }
+    .leg .between > .row:last-child {
+      gap: 6px;
+    }
+    .leg .between > .row:last-child > svg {
+      width: 16px;
+    }
+    .stops {
+      margin-top: 13px;
+      grid-template-columns: 1fr 0.95fr 1fr;
+      gap: 9px;
+    }
+    .city {
+      font-size: 13px;
+      margin-top: 3px;
+    }
+    .time {
+      font-size: 27px;
+    }
+    .line svg {
+      width: 18px;
+      height: 18px;
+    }
+    .line small {
+      top: 14px;
+      font-size: 11px;
+    }
+    .line:after,
+    .line:before {
+      width: 6px;
+      height: 6px;
+      top: -2px;
+    }
+    .weather {
+      padding: 16px 17px 10px;
+    }
+    .weather h2 {
+      margin-bottom: 9px;
+    }
+    .wx {
+      height: 39px;
+      grid-template-columns: 1fr auto 87px;
+    }
+    .wx small {
+      font-size: 14px;
+    }
+    footer {
+      padding: 6px 0 16px;
+    }
+    dialog {
+      padding: 22px;
+    }
+  }
+  @media (max-width: 365px) {
+    .wrap {
+      width: calc(100% - 24px);
+    }
+    .brand {
+      font-size: 16px;
+    }
+    .brand svg {
+      width: 24px;
+      height: 24px;
+    }
+    .nav .icon,
+    .nav .new {
+      width: 36px;
+    }
+    .inside,
+    .detail,
+    .leg {
+      padding-inline: 13px;
+    }
+    .detail {
+      font-size: 11.5px;
+    }
+    .detail .row {
+      gap: 4px;
+    }
+    .detail span > svg {
+      width: 14px;
+    }
+    .flightid small {
+      display: none;
+    }
+    .gates {
+      gap: 8px;
+    }
+    .gate small {
+      font-size: 11px;
+    }
+    .wait {
+      font-size: 38px;
+    }
+    .gate b {
+      font-size: 21px;
+    }
+    .pill {
+      padding-inline: 6px;
+      font-size: 11.5px;
+    }
+    h2 {
+      font-size: 15px;
+    }
+    .refresh {
+      font-size: 11px;
+    }
+    .stops {
+      grid-template-columns: 1fr 0.7fr 1fr;
+    }
+    .city {
+      font-size: 12px;
+    }
+    .leg .between > .row:last-child {
+      gap: 4px;
+    }
+  }
+  .brand {
+    white-space: nowrap;
+  }
+  .route:after {
+    background:
+      linear-gradient(0deg, var(--bg) 0%, transparent 22%),
+      linear-gradient(
+        90deg,
+        var(--bg) 0%,
+        var(--bg) calc(50% - 250px),
+        transparent calc(50% - 55px)
+      );
+  }
+  @media (max-width: 850px) {
+    .route:after {
+      background: linear-gradient(0deg, var(--bg), transparent 13%);
+    }
+    .leg:hover {
+      background: var(--card);
+      border-color: var(--lightline);
+    }
+  }
+  @media (max-width: 350px) {
+    header .primary span {
+      display: none;
+    }
+    header .primary {
+      width: 36px;
+      padding: 0;
+    }
+  }
+
+  .base {
+    background: url("/north-sea.svg") center/100% 100% no-repeat;
+    inset: -50%;
+  }
+  html.light & .base {
+    background-image: url("/north-sea.svg#day");
+  }
+  .route .cartography {
+    z-index: 0;
+    cursor: pointer;
+  }
+  .route:before,
+  .route:after {
+    z-index: 1;
+  }
+  .hero {
+    position: relative;
+    z-index: 2;
+    pointer-events: none;
+  }
+  .hero button {
+    pointer-events: auto;
+  }
+  .board {
+    z-index: 3;
+    align-items: stretch;
+  }
+  .board.direct {
+    grid-template-areas: "flights weather";
+    align-items: start;
+  }
+  .nav button,
+  .refresh {
+    pointer-events: auto;
+  }
+  .transfer,
+  .weather {
+    text-align: left;
+  }
+  .transfer {
+    display: block;
+    width: 100%;
+  }
+  .transferdata,
+  .gate,
+  .detail {
+    display: flex;
+  }
+  .transferdata {
+    justify-content: space-between;
+  }
+  .flights {
+    justify-content: flex-start;
+  }
+  .leg {
+    min-width: 0;
+  }
+  .stops {
+    grid-template-columns: minmax(0, 1fr) minmax(50px, 0.95fr) minmax(0, 1fr);
+  }
+  .city,
+  .gate,
+  .wx,
+  .wait {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .alert {
+    color: var(--neg);
+  }
+  .warning {
+    color: var(--amber);
+  }
+  .status {
+    white-space: normal;
+    text-align: right;
+  }
+  .gates {
+    min-width: 0;
+  }
+  .weather > button {
+    width: 100%;
+    text-align: left;
+  }
+  .weather > button:hover {
+    color: var(--accent);
+  }
+  @media (max-width: 850px) {
+    .hero {
+      position: static;
+    }
+    .date,
+    h1 {
+      position: relative;
+      z-index: 2;
+    }
+    .refresh {
+      z-index: 2;
+    }
+  }
+}
+html {
+  --color-md-surface: var(--bg);
+  --color-md-surface-container: var(--card);
+  --color-md-surface-container-low: var(--bg);
+  --color-md-surface-container-high: var(--lift);
+  --color-md-on-surface: var(--text);
+  --color-md-on-surface-variant: var(--muted);
+  --color-md-primary: var(--key);
+  --color-md-on-primary: var(--onkey);
+}
+html.light {
+  --color-md-surface-container-highest: #dae7f3;
+  --color-md-primary-container: #d7ebff;
+  --color-md-on-primary-container: #144774;
+  --color-md-outline-variant: #b6c6db;
+  --color-md-secondary-container: #deeaf7;
+  --color-md-on-secondary-container: #21435d;
+  --color-md-ok: var(--positive);
+  --color-md-error: var(--neg);
+  --color-md-amber: var(--amber);
+}
+body,
+html {
+  background: var(--bg);
+  color: var(--text);
+  font-family: Inter, sans-serif;
+}
+button {
+  cursor: pointer;
+}
+.trip-dialog {
+  margin: auto;
+  padding: 22px;
+  border: none;
+  border-radius: 22px;
+  background: var(--card);
+  color: var(--text);
+  width: min(490px, calc(100% - 22px));
+  max-height: 90dvh;
+}
+.trip-dialog::backdrop {
+  background: #020913a6;
+  backdrop-filter: blur(6px);
+}
+body:has(.trip-dialog[open]) {
+  overflow: hidden;
+}
+.trip-dialog button,
+.trip-dialog a {
+  min-height: 36px;
+}
+.trip-dialog [class*="text-[1"] {
+  font-size: 13px;
+}
+.trip-dialog input {
+  font-size: 16px;
+}
+html.light .welcome {
+  --artwork: url("/north-sea.svg#day");
+}
+.welcome {
+  --artwork: url("/north-sea.svg");
+  background: linear-gradient(transparent, var(--bg) 580px),
+    var(--artwork) center top / max(1600px, 135vw) auto no-repeat, var(--water);
+  min-height: calc(100dvh - 75px);
+  padding: 0 16px;
+}
+.welcome form input,
+.trip-form input {
+  border-color: var(--lightline);
+  border-radius: 12px;
+  color-scheme: inherit;
+}
+.welcome label,
+.trip-form label {
+  font-size: 14px;
+}
+.welcome button[type="submit"],
+.trip-form button[type="submit"] {
+  border-radius: 12px;
+  font-weight: 650;
+}
+@media (max-width: 850px) {
+  .dashboard .route .wrap {
+    padding-top: 17px;
+  }
+  .dashboard .refresh {
+    position: absolute;
+  }
+}
+.dashboard .cartography {
+  display: block;
+  width: 67%;
+  height: auto;
+}
+.dashboard .cartography .paths {
+  width: 100%;
+  height: 100%;
+}
+.dashboard .cartography .jet {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 55px;
+  height: 55px;
+}
+.dashboard .route .cartography:active {
+  transform: translateY(-50%);
+}
+@media (max-width: 850px) {
+  .dashboard .route .cartography {
+    width: calc(100% + 32px);
+    transform: none;
+  }
+  .dashboard .cartography .jet {
+    width: 60px;
+    height: 60px;
+  }
+}
+.dashboard .heading {
+  font-weight: 650;
+  font-size: 19px;
+  letter-spacing: -0.034em;
+}
+.dashboard .line .marker {
+  position: absolute;
+  top: 0;
+  left: 50%;
+}
+.dashboard .line .marker svg {
+  left: 0;
+}
+.dashboard .weather .between {
+  margin-bottom: 12px;
+}
+.dashboard .block {
+  display: block;
+}
+.dashboard .route .hero h1 span {
+  flex-wrap: wrap;
+}
+@media (max-width: 850px) {
+  .dashboard .heading {
+    font-size: 16px;
+  }
+  .dashboard .weather .between {
+    margin-bottom: 8px;
+  }
+}

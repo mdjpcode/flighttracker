@@ -1038,102 +1038,71 @@ export default function FlightTrackerApp() {
             : "min-h-dvh bg-md-surface text-md-on-surface"
         }
       >
-        {/* Material Design 3 Top App Bar */}
-        <header
-          className={
-            isGlobeView
-              ? "pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-2 p-3 sm:px-5"
-              : "sticky top-0 z-30 bg-md-surface-container-low/95 backdrop-blur-md"
-          }
-        >
-          <div
-            className={
-              isGlobeView
-                ? "flex w-full items-center justify-between gap-2"
-                : "mx-auto flex max-w-3xl items-center justify-between gap-2 px-4 py-3"
-            }
-          >
-            {/* Brand */}
-            <div
-              className={`flex items-center gap-2.5 ${
-                isGlobeView
-                  ? "pointer-events-auto rounded-full bg-md-surface-container/95 px-3.5 py-2 shadow-lg backdrop-blur-md"
-                  : ""
-              }`}
-            >
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-md-primary-container text-md-on-primary-container">
-                <Plane className="h-4 w-4" />
+        {isGlobeView && (
+          <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-2 p-3 sm:px-5">
+            <div className="flex w-full items-center justify-between gap-2">
+              {/* Brand */}
+              <div className="flex items-center gap-2.5 pointer-events-auto rounded-full bg-md-surface-container/95 px-3.5 py-2 shadow-lg backdrop-blur-md">
+                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-md-primary-container text-md-on-primary-container">
+                  <Plane className="h-4 w-4" />
+                </div>
+                <div>
+                  <h1 className="text-sm font-medium tracking-wide text-md-on-surface">
+                    Flight Tracker
+                  </h1>
+                </div>
               </div>
-              <div>
-                <h1 className="text-sm font-medium tracking-wide text-md-on-surface">
-                  MAN ↔ PLQ
-                </h1>
-              </div>
-            </div>
 
-            {/* M3 Segmented View Switch */}
-            <div
-              role="tablist"
-              aria-label="View mode"
-              className="pointer-events-auto flex items-center rounded-full border border-md-outline-variant bg-md-surface-container p-1 shadow-sm"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={!isGlobeView}
-                onClick={() => setViewMode("journey")}
-                className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition ${
-                  !isGlobeView
-                    ? "bg-md-secondary-container text-md-on-secondary-container"
-                    : "text-md-on-surface-variant hover:text-md-on-surface"
-                }`}
+              {/* M3 Segmented View Switch */}
+              <div
+                role="tablist"
+                aria-label="View mode"
+                className="pointer-events-auto flex items-center rounded-full border border-md-outline-variant bg-md-surface-container p-1 shadow-sm"
               >
-                <ListChecks className="h-3.5 w-3.5" />
-                <span>Journey</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isGlobeView}
-                onClick={() => setViewMode("globe")}
-                className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition ${
-                  isGlobeView
-                    ? "bg-md-secondary-container text-md-on-secondary-container"
-                    : "text-md-on-surface-variant hover:text-md-on-surface"
-                }`}
-              >
-                <Globe className="h-3.5 w-3.5" />
-                <span>3D Globe</span>
-              </button>
-            </div>
-
-            {/* UK, Transfer Airport & Lithuania Local Clocks */}
-            <div
-              className={`hidden shrink-0 items-center gap-2 text-xs font-medium text-md-on-surface-variant tabular-nums sm:flex ${
-                isGlobeView
-                  ? "pointer-events-auto rounded-full bg-md-surface-container/95 px-3.5 py-2 shadow-lg backdrop-blur-md"
-                  : ""
-              }`}
-            >
-              {headerClocks.map((clock, idx) => (
-                <span
-                  key={clock.label}
-                  className="inline-flex items-center gap-2 whitespace-nowrap"
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!isGlobeView}
+                  onClick={() => setViewMode("journey")}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition text-md-on-surface-variant hover:text-md-on-surface"
                 >
-                  {idx > 0 && <span className="opacity-30">|</span>}
-                  <span title={clock.title}>
-                    <span className="opacity-65">{clock.label}</span>{" "}
-                    {clockNow ? formatClock(clockNow, clock.timeZone) : "--:--"}
+                  <ListChecks className="h-3.5 w-3.5" />
+                  <span>Journey</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isGlobeView}
+                  onClick={() => setViewMode("globe")}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition bg-md-secondary-container text-md-on-secondary-container"
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>3D Globe</span>
+                </button>
+              </div>
+
+              {/* UK, Transfer Airport & Lithuania Local Clocks */}
+              <div className="hidden shrink-0 items-center gap-2 text-xs font-medium text-md-on-surface-variant tabular-nums sm:flex pointer-events-auto rounded-full bg-md-surface-container/95 px-3.5 py-2 shadow-lg backdrop-blur-md">
+                {headerClocks.map((clock, idx) => (
+                  <span
+                    key={clock.label}
+                    className="inline-flex items-center gap-2 whitespace-nowrap"
+                  >
+                    {idx > 0 && <span className="opacity-30">|</span>}
+                    <span title={clock.title}>
+                      <span className="opacity-65">{clock.label}</span>{" "}
+                      {clockNow ? formatClock(clockNow, clock.timeZone) : "--:--"}
+                    </span>
                   </span>
-                </span>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
-        </header>
+          </header>
+        )}
 
         {/* Primary View: Journey */}
         {!isGlobeView && (
-          <main className="mx-auto max-w-3xl px-4 py-5 pb-12">
+          <main>
             {isOffline && (
               <div
                 role="status"

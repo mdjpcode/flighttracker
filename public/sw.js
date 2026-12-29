@@ -3,6 +3,8 @@ const CACHE_NAME = PREFIX + (new URL(self.location.href).searchParams.get("build
 const APP_SHELL_ASSETS = [
   "/",
   "/manifest.json",
+  "/inter.woff2",
+  "/north-sea.svg",
   "/icon-192.png",
   "/icon-512.png",
   "/apple-touch-icon.png",
