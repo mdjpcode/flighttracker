@@ -72,20 +72,30 @@ export default function JourneySetupForm({
   function openManualMode() {
     const secondLegDate =
       travelDate && flight2NextDay ? addDaysToIsoDate(travelDate, 1) : travelDate;
-    setDrafts((prev) =>
-      prev.map((d, idx) => {
-        const defaultDate = idx === 1 ? secondLegDate : travelDate;
+    setDrafts((prev) => {
+      const preset = ROUTE_PRESETS.find((p) => p.id === selectedPresetId);
+      const entries = [
+        { code: flight1.trim().toUpperCase(), date: travelDate },
+        { code: flight2.trim().toUpperCase(), date: secondLegDate },
+      ].filter((entry) => entry.code);
+      const next = [...prev];
+      if (entries.length === 1 && next.length === 2 && !next[1].departureTime && !next[1].arrivalTime) {
+        next.pop();
+      }
+      if (entries.length === 2 && next.length === 1) {
+        next.push(createEmptyLegDraft(next[0].destinationIata, preset?.routeCodes[2] ?? "", "2"));
+      }
+      return next.map((draft, idx) => {
+        const entry = entries[idx];
+        const date = entry?.date || travelDate;
         return {
-          ...d,
-          flightNumber:
-            idx === 0
-              ? flight1.trim().toUpperCase() || d.flightNumber
-              : flight2.trim().toUpperCase() || d.flightNumber,
-          departureDate: d.departureDate || defaultDate || "",
-          arrivalDate: d.arrivalDate || defaultDate || "",
+          ...draft,
+          flightNumber: entry?.code || draft.flightNumber,
+          departureDate: draft.departureTime ? draft.departureDate : date || draft.departureDate,
+          arrivalDate: draft.arrivalTime ? draft.arrivalDate : date || draft.arrivalDate,
         };
-      })
-    );
+      });
+    });
     setError(null);
     setShowManual(true);
   }
@@ -150,6 +160,11 @@ export default function JourneySetupForm({
   async function handleLookupSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+
+    if (!flightsConfigured) {
+      openManualMode();
+      return;
+    }
 
     const entries: Array<{ code: string; date?: string }> = [];
     if (flight1.trim()) {
@@ -369,8 +384,7 @@ export default function JourneySetupForm({
           <div className="flex items-start gap-2.5 rounded-2xl bg-md-amber-container px-3.5 py-2.5 text-xs text-md-on-amber-container">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
-              Live lookup needs <span className="font-mono font-medium">AVIATIONSTACK_API_KEY</span>{" "}
-              or <span className="font-mono font-medium">AIRLABS_API_KEY</span>. You can enter
+              Live schedules need AviationStack. ADSB.lol provides aircraft positions. Enter ticket
               times manually below.
             </span>
           </div>
@@ -405,17 +419,17 @@ export default function JourneySetupForm({
             className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-md-primary px-6 text-sm font-medium text-md-on-primary transition hover:brightness-105 disabled:opacity-50"
           >
             {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            Track Journey
+            {flightsConfigured ? "Track Journey" : "Enter ticket times"}
           </button>
         </div>
 
-        <button
+        {flightsConfigured && !error && <button
           type="button"
           onClick={openManualMode}
           className="mx-auto py-1 text-xs font-medium text-md-primary transition hover:underline"
         >
           Enter flight times manually instead
-        </button>
+        </button>}
       </form>
     );
   }

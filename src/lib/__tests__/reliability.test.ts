@@ -1,7 +1,5 @@
 import { expect, it, vi } from "vitest";
 import { mapAviationStackToLeg } from "../aviationStack";
-import { mapAirLabsToLeg } from "../airLabs";
-import { getAirport } from "../airports";
 import { assessConnections, computeJourneyLegs } from "../connectionRisk";
 import { buildWhatsAppSummaryText } from "../whatsappSummary";
 import { checkInboundAircraft } from "../inboundAircraft";
@@ -24,13 +22,6 @@ it("preserves a confirmed on-time landing after a delayed departure", () => {
   expect(assessConnections(legs)[0].effectiveBufferMinutes).toBe(75);
 });
 
-it("uses the local departure day for a UTC-only AirLabs response", () => {
-  const leg = mapAirLabsToLeg({
-    dep_iata: "CPH", arr_iata: "PLQ", dep_time_utc: "2026-07-10 22:30", arr_time_utc: "2026-07-10 23:30",
-  }, { originAirport: getAirport("CPH") });
-  expect(leg?.flightDate).toBe("2026-07-11");
-});
-
 it("converts a custom airport using its own timezone", async () => {
   const draft = { ...createEmptyLegDraft("VNO", "MAN", "1", "FR123"),
     departureDate: "2026-07-11", departureTime: "12:00", arrivalTime: "14:00" };
@@ -46,17 +37,14 @@ it("warns instead of promising an on-time arrival after diversion", () => {
 });
 
 it("recognizes an aircraft grounded at MAN from fallback coordinates", async () => {
-  vi.stubEnv("AIRLABS_API_KEY", "test");
   const mock = vi.spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(Response.json({ ac: [] }))
-    .mockResolvedValueOnce(Response.json({ response: [{
-      dep_iata: "MAN", arr_iata: "AMS", status: "scheduled", lat: 53.3537, lng: -2.275,
+    .mockResolvedValueOnce(Response.json({ ac: [{
+      lat: 53.3537, lon: -2.275, alt_baro: "ground", r: "PH-XYZ",
     }] }));
   try {
     expect((await checkInboundAircraft({ originIata: "MAN", registration: "PH-XYZ" })).state).toBe("at_origin");
   } finally {
     mock.mockRestore();
-    vi.unstubAllEnvs();
   }
 });
 

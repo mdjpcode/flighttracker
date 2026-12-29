@@ -84,7 +84,7 @@ describe("getJourneyRefreshStatus", () => {
     const status = getJourneyRefreshStatus(
       [
         { dataSource: "aviationstack", lastUpdatedUtc: fresh },
-        { dataSource: "airlabs", lastUpdatedUtc: stale },
+        { dataSource: "aviationstack", lastUpdatedUtc: stale },
       ],
       baseNow
     );

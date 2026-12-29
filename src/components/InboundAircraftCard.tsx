@@ -221,9 +221,7 @@ export default function InboundAircraftCard({
   const sourceLabel =
     status.source === "adsb.lol"
       ? "ADSB.lol"
-      : status.source === "airlabs"
-        ? "AirLabs"
-        : null;
+      : null;
 
   const progressLeft =
     status.routeOriginIata ?? (status.state === "at_origin" ? "Arrived" : "En route");

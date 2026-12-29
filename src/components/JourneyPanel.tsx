@@ -167,7 +167,6 @@ function formatWaitRange(
 
 function formatLiveSource(source?: LivePositionSource): string {
   if (source === "adsb.lol") return "Live GPS · ADSB.lol";
-  if (source === "airlabs") return "Live GPS · AirLabs";
   if (source === "aviationstack") return "Live GPS";
   return "Schedule est.";
 }
@@ -440,6 +439,8 @@ export default function JourneyPanel({
                 <span className="refresh" title="Live updates ended 24 hours after arrival">
                   <CalendarDays /> Past trip
                 </span>
+              ) : !flightsConfigured ? (
+                <span className="refresh"><CalendarDays /> Saved times</span>
               ) : (
                 <button
                   id="btn-refresh-flights"

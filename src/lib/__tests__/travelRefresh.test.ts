@@ -8,7 +8,7 @@ const leg = {
   estimatedDepartureUtc: new Date(departure).toISOString(),
   estimatedArrivalUtc: new Date(departure + 120 * minute).toISOString(),
   status: "scheduled",
-  dataSource: "airlabs",
+  dataSource: "aviationstack",
 } as const;
 
 describe("travel polling", () => {

@@ -711,9 +711,8 @@ export default function FlightTrackerApp() {
       reg: string;
       hex: string;
       callsign: string;
-    }, automatic = false): Promise<{ id: string; status?: InboundAircraftStatus; error?: string }> => {
+    }): Promise<{ id: string; status?: InboundAircraftStatus; error?: string }> => {
       const query = new URLSearchParams({ origin: target.originIata });
-      if (automatic) query.set("automatic", "1");
       if (target.reg) query.set("reg", target.reg);
       if (target.hex) query.set("hex", target.hex);
       if (target.callsign) query.set("callsign", target.callsign);
@@ -750,7 +749,7 @@ export default function FlightTrackerApp() {
       if (cancelled) return;
       setInboundLoadingLegIds(new Set(targets.map((t) => t.id)));
 
-      const updates = await Promise.all(targets.map((target) => fetchInboundTarget(target, true)));
+      const updates = await Promise.all(targets.map((target) => fetchInboundTarget(target)));
 
       if (cancelled) return;
       setInboundByLegId((prev) => {
@@ -972,8 +971,7 @@ export default function FlightTrackerApp() {
                 return leg;
               }
               updatedCount += 1;
-              if (data.source?.startsWith("airlabs")) sourcesUsed.add("AirLabs");
-              else if (data.source?.startsWith("aviationstack")) {
+              if (data.source?.startsWith("aviationstack")) {
                 sourcesUsed.add("AviationStack");
               }
               if (data.livePositionSource === "adsb.lol") sourcesUsed.add("ADSB.lol");
@@ -1046,7 +1044,7 @@ export default function FlightTrackerApp() {
     }
   }, [currentJourney]);
 
-  useTravelRefresh(computedLegs, isRefreshing || isOffline, handleRefreshJourney);
+  useTravelRefresh(computedLegs, isRefreshing || isOffline || !health?.aviationStackConfigured, handleRefreshJourney);
 
   const activeBanner =
     banner ??
@@ -1055,7 +1053,7 @@ export default function FlightTrackerApp() {
       : null);
 
   const flightsConfigured = health
-    ? health.aviationStackConfigured || health.airLabsConfigured
+    ? health.aviationStackConfigured
     : true;
 
   const isGlobeView = viewMode === "globe";
@@ -1352,9 +1350,7 @@ export default function FlightTrackerApp() {
                           {activeTelemetry.isLivePosition
                             ? activeLeg.livePosition?.source === "adsb.lol"
                               ? "Live ADSB.lol"
-                              : activeLeg.livePosition?.source === "airlabs"
-                                ? "Live AirLabs"
-                                : "Live GPS"
+                              : "Live GPS"
                             : "Schedule est."}
                         </span>{" "}
                         · {Math.round(activeTelemetry.remainingNm * NM_TO_MILES)} mi left
@@ -1372,7 +1368,7 @@ export default function FlightTrackerApp() {
                     </p>
                   </div>
 
-                  {!refreshStatus.isPast && <button
+                  {flightsConfigured && !refreshStatus.isPast && <button
                     type="button"
                     onClick={() => void handleRefreshJourney()}
                     disabled={isRefreshing}

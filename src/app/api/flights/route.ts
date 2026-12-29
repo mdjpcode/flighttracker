@@ -6,6 +6,6 @@ export async function GET(request: NextRequest) {
   const refresh = request.nextUrl.searchParams.get("refresh");
   const rawDate = request.nextUrl.searchParams.get("date");
 
-  const result = await lookupLiveFlight(rawFlight, refresh === "1", rawDate, refresh === "auto");
+  const result = await lookupLiveFlight(rawFlight, refresh === "1", rawDate);
   return NextResponse.json(result.body, { status: result.status });
 }

@@ -88,7 +88,7 @@ function sanitizeLivePosition(raw: unknown): LivePosition | undefined {
     return undefined;
   }
 
-  const validPositionSources = new Set(["aviationstack", "airlabs", "adsb.lol"]);
+  const validPositionSources = new Set(["aviationstack", "adsb.lol"]);
   const rawSource = typeof obj.source === "string" ? obj.source : undefined;
 
   return {
@@ -213,7 +213,7 @@ function sanitizeLeg(raw: unknown): FlightLeg | null {
         : 480,
     livePosition: sanitizeLivePosition(obj.livePosition),
     dataSource:
-      rawDataSource === "aviationstack" || rawDataSource === "airlabs"
+      rawDataSource === "aviationstack"
         ? rawDataSource
         : undefined,
     lastUpdatedUtc: isValidIsoTimestamp(obj.lastUpdatedUtc)

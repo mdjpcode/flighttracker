@@ -7,7 +7,6 @@ import { lookupAircraftRoute } from "./aircraftEnrichment";
 import { lookupAirportServer } from "./airportLookup";
 import { findNearestAirport } from "./airports";
 import { greatCircleDistanceNm } from "./flightMath";
-import { fetchWithTimeout, safeReadJson } from "./http";
 import { normalizeRegistration } from "./inboundHelpers";
 import type { Airport, InboundAircraftStatus, InboundAirportRef } from "./types";
 
@@ -15,25 +14,6 @@ const NM_TO_MILES = 1.15078;
 const AT_ORIGIN_RADIUS_MILES = 6;
 const NEAR_AIRPORT_RADIUS_MILES = 12;
 const HEX_PATTERN = /^[0-9A-F]{6}$/;
-
-interface AirLabsLiveFlightItem {
-  reg_number?: string | null;
-  flight_iata?: string | null;
-  flight_icao?: string | null;
-  dep_iata?: string | null;
-  arr_iata?: string | null;
-  lat?: number | null;
-  lng?: number | null;
-  status?: string | null;
-  alt?: number | null;
-  speed?: number | null;
-  dir?: number | null;
-  updated?: number | null;
-}
-
-interface AirLabsFlightsResponse {
-  response?: AirLabsLiveFlightItem[];
-}
 
 function toAirportRef(airport: Airport): InboundAirportRef {
   return {
@@ -232,140 +212,11 @@ export function classifyInboundPosition(params: {
   };
 }
 
-async function lookupAirLabsByRegistration(
-  reg: string,
-  origin: Airport,
-  nowMs: number
-): Promise<InboundAircraftStatus | null> {
-  const apiKey = process.env.AIRLABS_API_KEY?.trim();
-  if (!apiKey) return null;
-
-  try {
-    const url = `https://airlabs.co/api/v9/flights?reg_number=${encodeURIComponent(reg)}&api_key=${encodeURIComponent(apiKey)}`;
-    const res = await fetchWithTimeout(url, { cache: "no-store" }, 5000);
-    if (!res.ok) return null;
-
-    const payload = await safeReadJson<AirLabsFlightsResponse>(res);
-    const items = Array.isArray(payload?.response) ? payload.response : [];
-    const active = items[0];
-    if (!active) return null;
-
-    const dep = active.dep_iata?.trim().toUpperCase() || undefined;
-    const arr = active.arr_iata?.trim().toUpperCase() || undefined;
-    const previousRoute = dep && arr ? `${dep} → ${arr}` : undefined;
-    const currentCallsign =
-      active.flight_iata?.trim().toUpperCase() ||
-      active.flight_icao?.trim().toUpperCase() ||
-      undefined;
-    const checkedAtUtc = new Date(nowMs).toISOString();
-    const hasCoords =
-      typeof active.lat === "number" &&
-      Number.isFinite(active.lat) &&
-      typeof active.lng === "number" &&
-      Number.isFinite(active.lng);
-    const distNm = hasCoords
-      ? greatCircleDistanceNm(active.lat!, active.lng!, origin.lat, origin.lon)
-      : undefined;
-    const distMiles = distNm !== undefined ? Math.round(distNm * NM_TO_MILES) : undefined;
-    const altitudeFt =
-      typeof active.alt === "number" && Number.isFinite(active.alt) && active.alt > 0
-        ? Math.round(active.alt * 3.28084)
-        : undefined;
-    const groundSpeedKts =
-      typeof active.speed === "number" && Number.isFinite(active.speed) && active.speed > 0
-        ? Math.round(active.speed * 0.539957)
-        : undefined;
-    const headingDeg =
-      typeof active.dir === "number" && Number.isFinite(active.dir)
-        ? Math.round(((active.dir % 360) + 360) % 360)
-        : undefined;
-    const positionUpdatedAtUtc =
-      typeof active.updated === "number" && Number.isFinite(active.updated) && active.updated > 0
-        ? new Date(active.updated * 1000).toISOString()
-        : undefined;
-    const status = (active.status ?? "").toLowerCase();
-
-    const common = {
-      originIata: origin.iata,
-      registration: reg,
-      currentCallsign,
-      previousRoute,
-      routeOriginIata: dep,
-      routeDestIata: arr,
-      distanceMiles: distMiles,
-      altitudeFt: status === "landed" || status === "scheduled" ? 0 : altitudeFt,
-      groundSpeedKts: status === "landed" || status === "scheduled" ? 0 : groundSpeedKts,
-      headingDeg,
-      positionUpdatedAtUtc,
-      source: "airlabs" as const,
-      checkedAtUtc,
-    };
-
-    const onGround = status === "landed" || status === "scheduled";
-    if (onGround && (distNm !== undefined
-      ? distNm * NM_TO_MILES <= NEAR_AIRPORT_RADIUS_MILES
-      : arr === origin.iata && status === "landed")) {
-      return {
-        ...common,
-        state: "at_origin",
-        currentAirport: toAirportRef(origin),
-        routeProgressPct: 100,
-        headline: `Plane is at ${origin.city} (${origin.iata})`,
-        detail: `${reg} is at ${origin.city} (${origin.iata}).`,
-        onGround: true,
-      };
-    }
-
-    if (arr === origin.iata && status === "en-route") {
-      const estimatedMinutesOut =
-        distNm !== undefined && groundSpeedKts !== undefined
-          ? estimateMinutesRemaining(distNm, groundSpeedKts)
-          : undefined;
-      return {
-        ...common,
-        state: "approaching",
-        estimatedMinutesOut,
-        headline: "Inbound plane is on its way",
-        detail: `${currentCallsign ?? reg}${previousRoute ? ` (${previousRoute})` : ""} is on its way to ${origin.iata}${distMiles !== undefined ? ` (${distMiles} mi away)` : ""}.`,
-        onGround: false,
-      };
-    }
-
-    let currentAirport: InboundAirportRef | undefined;
-    if (onGround && hasCoords) {
-      const nearest = findNearestAirport(
-        active.lat!,
-        active.lng!,
-        NEAR_AIRPORT_RADIUS_MILES
-      );
-      if (nearest && nearest.airport.iata !== origin.iata) {
-        currentAirport = toAirportRef(nearest.airport);
-      }
-    }
-
-    return {
-      ...common,
-      state: "elsewhere",
-      currentAirport,
-      headline: currentAirport
-        ? `Plane is parked at ${currentAirport.city} (${currentAirport.iata})`
-        : previousRoute && !onGround
-          ? `Plane is flying ${previousRoute}`
-          : `Plane not at ${origin.iata} yet`,
-      detail: `${reg} is assigned to ${currentCallsign ?? "another flight"}${previousRoute ? ` (${previousRoute})` : ""}${distMiles !== undefined ? `, ${distMiles} mi away` : ""}.`,
-      onGround,
-    };
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Determine whether the physical aircraft assigned to a flight has arrived at
- * its departure airport using live ADSB.lol tail/hex position (and optional AirLabs).
+ * its departure airport using live ADSB.lol tail/hex position.
  */
 export async function checkInboundAircraft(params: {
-  allowAirLabs?: boolean;
   originIata: string;
   registration?: string | null;
   hex?: string | null;
@@ -478,11 +329,6 @@ export async function checkInboundAircraft(params: {
       currentAirport,
       nowMs,
     });
-  }
-
-  if (reg && params.allowAirLabs !== false) {
-    const airLabsStatus = await lookupAirLabsByRegistration(reg, origin, nowMs);
-    if (airLabsStatus) return airLabsStatus;
   }
 
   if (!reg && !hex) {

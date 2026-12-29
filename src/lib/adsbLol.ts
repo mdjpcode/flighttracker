@@ -1,7 +1,41 @@
-import { fetchWithTimeout, safeReadJson } from "./http";
+import { fetchWithTimeout } from "./http";
 import type { LivePosition } from "./types";
 
 const ADSBLOL_CACHE_TTL_MS = 30_000; // Conserve 500 req/day keyless (1,000/day adhoc) quota
+// These counters apply to one warm server instance. Keep rolling windows
+// across midnight, while the daily request and data budgets reset at UTC midnight.
+const DAY_MS = 86_400_000;
+const requests: number[] = [];
+let day = -1;
+let dailyCount = 0;
+let dailyBytes = 0;
+let blockedUntil = 0;
+
+function reserveRequest(now: number, keyed: boolean): boolean {
+  if (now < blockedUntil) return false;
+  if (day !== Math.floor(now / DAY_MS)) {
+    day = Math.floor(now / DAY_MS);
+    dailyCount = 0;
+    dailyBytes = 0;
+  }
+  while (requests.length && requests[0] <= now - 3600_000) requests.shift();
+  if (
+    dailyCount >= (keyed ? 1000 : 500) || dailyBytes >= 1_000_000_000 ||
+    requests.length >= 300 || (requests.at(-120) ?? -Infinity) > now - 60_000 ||
+    (requests.at(-20) ?? -Infinity) > now - 30_000
+  ) return false;
+  requests.push(now);
+  dailyCount++;
+  return true;
+}
+
+function pauseRequests(header: string | null) {
+  const now = Date.now();
+  const value = header?.trim() ?? "";
+  const until = /^\d+$/.test(value) ? now + Number(value) * 1000 : Date.parse(value);
+  blockedUntil = Math.max(blockedUntil, until > now ? until : now + 60_000);
+}
+
 const MAX_CACHE_ENTRIES = 200;
 
 interface AdsbLolAircraft {
@@ -41,6 +75,9 @@ const cache = new Map<string, CacheEntry>();
 
 export function resetAdsbLolCache(): void {
   cache.clear();
+  requests.length = 0;
+  day = -1;
+  blockedUntil = 0;
 }
 
 function pruneCache(nowMs: number): void {
@@ -149,6 +186,7 @@ async function loadAdsbLol(path: string, cacheKey: string): Promise<AdsbLolMatch
     "User-Agent": "ManPlqFlightTracker/1.0 (https://github.com/mdjpcode/flighttracker)",
   };
   const apiKey = process.env.ADSBLOL_API_KEY?.trim();
+  if (!reserveRequest(nowMs, Boolean(apiKey))) return null;
   if (apiKey) {
     headers["x-api-key"] = apiKey;
   }
@@ -156,17 +194,23 @@ async function loadAdsbLol(path: string, cacheKey: string): Promise<AdsbLolMatch
   try {
     const res = await fetchWithTimeout(
       `https://api.adsb.lol${path}`,
-      { headers, cache: "no-store" },
+      { headers, cache: "no-store", redirect: "error" },
       5000
     );
 
+    if (res.status === 429) {
+      pauseRequests(res.headers.get("Retry-After"));
+      return null;
+    }
     if (!res.ok) {
       cache.set(cacheKey, { value: null, expiresAt: nowMs + ADSBLOL_CACHE_TTL_MS });
       pruneCache(nowMs);
       return null;
     }
 
-    const payload = await safeReadJson<AdsbLolResponse>(res);
+    const data = await res.arrayBuffer();
+    dailyBytes += data.byteLength;
+    const payload = JSON.parse(new TextDecoder().decode(data)) as AdsbLolResponse;
     const list = Array.isArray(payload?.ac) ? payload.ac : [];
     const match =
       list.map((item) => parseAdsbLolAircraft(item, nowMs)).find(Boolean) ?? null;
