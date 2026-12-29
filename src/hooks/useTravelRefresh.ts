@@ -1,20 +1,33 @@
-import { useEffect } from "react";
-import type { Journey } from "@/lib/types";
+import { useEffect, useRef } from "react";
+import { isUpdateDue } from "@/lib/travelRefresh";
+import type { ComputedLeg } from "@/lib/types";
 
-// Only poll a visible live trip around the travel window to conserve provider quota.
-export function useTravelRefresh(journey: Journey | null, paused: boolean, refresh: () => Promise<void>) {
+export function useTravelRefresh(
+  legs: ComputedLeg[],
+  paused: boolean,
+  refresh: (ids: Set<string>) => Promise<void>
+) {
+  const attempts = useRef(new Map<string, number>());
   useEffect(() => {
-    if (paused || !journey || !journey.legs.every(leg => leg.dataSource)) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState !== "visible") return;
+    if (paused || !legs.length) return;
+    const check = () => {
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
       const now = Date.now();
-      const travelling = journey.legs.some(leg =>
-        ["scheduled", "boarding", "delayed", "in_flight"].includes(leg.status) &&
-        now >= Date.parse(leg.scheduledDepartureUtc) - 2 * 3600000 &&
-        now <= Date.parse(leg.estimatedArrivalUtc ?? leg.scheduledArrivalUtc) + 2 * 3600000
-      );
-      if (travelling) void refresh();
-    }, 10 * 60_000);
-    return () => clearInterval(timer);
-  }, [journey, paused, refresh]);
+      const due = legs.filter((leg) => isUpdateDue(leg, now, attempts.current.get(leg.id)));
+      if (!due.length) return;
+      for (const leg of due) attempts.current.set(leg.id, now);
+      void refresh(new Set(due.map((leg) => leg.id)));
+    };
+
+    // Recheck locally when returning from airplane mode or a backgrounded tab.
+    check();
+    const timer = setInterval(check, 60_000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pageshow", check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pageshow", check);
+    };
+  }, [legs, paused, refresh]);
 }

@@ -390,4 +390,83 @@ describe("/api/flights route", () => {
     expect(body.error).toContain("2026-12-25");
     expect(body.error).toContain("2026-12-26");
   });
+
+  it("shares a dated miss across auto and manual refresh for only one minute", async () => {
+    process.env.AIRLABS_API_KEY = "test";
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ data: [], response: null })
+    );
+    const request = (day: number, mode: string) => GET(new NextRequest(
+      `http://localhost/api/flights?flight=SK542&date=2026-12-${day}&refresh=${mode}`
+    ));
+    expect((await request(26, "auto")).status).toBe(404);
+    expect((await request(26, "1")).status).toBe(404);
+    expect(spy).toHaveBeenCalledTimes(2);
+    await request(27, "1");
+    expect(spy).toHaveBeenCalledTimes(4);
+    clock.mockReturnValue(now + 60_000);
+    await request(26, "1");
+    expect(spy).toHaveBeenCalledTimes(6);
+  });
+
+  it("serves automatic updates from AirLabs and reuses the schedule cache", async () => {
+    process.env.AIRLABS_API_KEY = "test";
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({
+      response: {
+        flight_iata: "SK542", dep_iata: "MAN", arr_iata: "CPH",
+        dep_time: "2026-12-26 10:30", arr_time: "2026-12-26 13:20", status: "scheduled",
+      },
+    }));
+    const request = () => GET(new NextRequest(
+      "http://localhost/api/flights?flight=SK542&date=2026-12-26&refresh=auto"
+    ));
+    expect((await (await request()).json()).source).toBe("airlabs");
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + 8 * 60_000);
+    expect((await (await request()).json()).source).toBe("airlabs-cache");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(String(fetchSpy.mock.calls[0][0])).toContain("airlabs.co/");
+  });
+
+  it("falls back to AviationStack when AirLabs only has the wrong day", async () => {
+    process.env.AIRLABS_API_KEY = "test";
+    const spy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ response: {
+        flight_iata: "SK542", dep_iata: "MAN", arr_iata: "CPH",
+        dep_time: "2026-12-29 10:30", arr_time: "2026-12-29 13:20", status: "scheduled",
+      }}))
+      .mockResolvedValueOnce(Response.json({ data: [{
+        flight_date: "2026-12-26", flight_status: "scheduled", flight: { iata: "SK542" },
+        departure: { iata: "MAN", scheduled: "2026-12-26T10:30:00Z" },
+        arrival: { iata: "CPH", scheduled: "2026-12-26T12:20:00Z" },
+      }]}));
+    const response = await GET(new NextRequest(
+      "http://localhost/api/flights?flight=SK542&date=2026-12-26&refresh=auto"
+    ));
+    expect(await response.json()).toMatchObject({
+      source: "aviationstack", leg: { flightDate: "2026-12-26" },
+    });
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["usage_limit_reached", 6 * 3600_000],
+    ["rate_limit_reached", 60_000],
+  ] as const)("waits before retrying %s across flights", async (code, cooldown) => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ error: { code } }, { status: 429 })
+    );
+    const request = (flight: string) => GET(new NextRequest("http://localhost/api/flights?flight=" + flight));
+    expect((await request("SK542")).status).toBe(429);
+    clock.mockReturnValue(now + cooldown - 1);
+    expect((await request("KL8502")).status).toBe(429);
+    expect(spy).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(now + cooldown);
+    await request("KL8502");
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
 });

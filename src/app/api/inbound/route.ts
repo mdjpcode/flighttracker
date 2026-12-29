@@ -18,6 +18,7 @@ export async function GET(request: NextRequest) {
 
   const status = await checkInboundAircraft({
     originIata: origin,
+    allowAirLabs: request.nextUrl.searchParams.get("automatic") !== "1",
     registration: reg,
     hex,
     scheduledCallsign: callsign,

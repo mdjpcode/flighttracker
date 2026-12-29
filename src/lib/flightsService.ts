@@ -54,10 +54,16 @@ interface AirLabsResponse {
   error?: { code?: string; message?: string };
 }
 
+// Like the schedule cache, rate-limit state belongs to this warm server instance.
+const retryAfter = new Map<FlightDataSource, number>();
+
 const flightCache = new Map<string, CacheEntry>();
+const recentMisses = new Map<string, { expiresAt: number; result: FlightLookupResult }>();
 const inflightRequests = new Map<string, Promise<FlightLookupResult>>();
 
 export function resetFlightsCache(): void {
+  retryAfter.clear();
+  recentMisses.clear();
   flightCache.clear();
   inflightRequests.clear();
   resetAdsbLolCache();
@@ -119,7 +125,8 @@ async function enrichLegWithAdsbLol(leg: FlightLeg): Promise<{ leg: FlightLeg; e
 export async function lookupLiveFlight(
   rawFlight: string,
   forceRefresh = false,
-  rawDate?: string | null
+  rawDate?: string | null,
+  automatic = false
 ): Promise<FlightLookupResult> {
   const parsed = parseFlightQuery(rawFlight);
   if (!parsed) {
@@ -201,6 +208,10 @@ export async function lookupLiveFlight(
     };
   }
 
+  const miss = recentMisses.get(cacheKey);
+  if (miss && miss.expiresAt > nowMs) return miss.result;
+  recentMisses.delete(cacheKey);
+
   const existingInflight = inflightRequests.get(cacheKey);
   if (existingInflight) {
     return existingInflight;
@@ -213,12 +224,22 @@ export async function lookupLiveFlight(
     cacheKey,
     aviationStackKey,
     airLabsKey,
+    automatic,
     staleEntry: cached,
   });
   inflightRequests.set(cacheKey, promise);
 
   try {
-    return await promise;
+    const result = await promise;
+    if (targetDate && result.status === 404) {
+      // A manual tap just after an automatic miss should not spend both quotas again.
+      if (recentMisses.size >= MAX_CACHE_ENTRIES) {
+        const oldest = recentMisses.keys().next().value;
+        if (oldest !== undefined) recentMisses.delete(oldest);
+      }
+      recentMisses.set(cacheKey, { expiresAt: Date.now() + REFRESH_COOLDOWN_MS, result });
+    }
+    return result;
   } finally {
     inflightRequests.delete(cacheKey);
   }
@@ -231,6 +252,7 @@ async function resolveFlightAcrossProviders(args: {
   cacheKey: string;
   aviationStackKey?: string;
   airLabsKey?: string;
+  automatic: boolean;
   staleEntry?: CacheEntry;
 }): Promise<FlightLookupResult> {
   const { param, value, targetDate, cacheKey, aviationStackKey, airLabsKey, staleEntry } = args;
@@ -255,52 +277,41 @@ async function resolveFlightAcrossProviders(args: {
     return { status, body: { error: message } };
   };
 
-  let primaryError: { status: number; message: string } | null = null;
+  // Preserve AviationStack for explicit lookups and missing AirLabs records.
+  const providers: FlightDataSource[] = args.automatic
+    ? ["airlabs", "aviationstack"]
+    : ["aviationstack", "airlabs"];
+  let failure: { status: number; message: string } | undefined;
+  for (const provider of providers) {
+    const stack = provider === "aviationstack";
+    const key = stack ? aviationStackKey : airLabsKey;
+    if (!key || Date.now() < (retryAfter.get(provider) ?? 0)) continue;
 
-  if (aviationStackKey) {
-    const asResult = await fetchFromAviationStack(param, value, aviationStackKey, targetDate);
-    if (asResult.ok) {
-      return finalizeSuccess(cacheKey, "aviationstack", asResult.leg, asResult.warnings);
+    const lookup = stack ? fetchFromAviationStack : fetchFromAirLabs;
+    const result = await lookup(param, value, key, targetDate);
+    const name = stack ? "AviationStack" : "AirLabs";
+    if (result.ok) {
+      const warnings = failure
+        ? [`${failure.message} Served via ${name}.`, ...result.warnings]
+        : result.warnings;
+      return finalizeSuccess(cacheKey, provider, result.leg, warnings);
     }
-    primaryError = { status: asResult.status, message: asResult.message };
-    // Only fall back to AirLabs if configured; keep explicit 4xx validation errors otherwise
-    if (!airLabsKey) {
-      if (asResult.status === 429 || asResult.status >= 500) {
-        return tryStaleFallback(asResult.status, asResult.message);
-      }
-      return { status: asResult.status, body: { error: asResult.message } };
+    if (result.status === 429) {
+      const cooldown = result.monthlyLimit ? 6 * 60 * 60_000 : 60_000;
+      retryAfter.set(provider, Date.now() + cooldown);
     }
-  }
-
-  if (airLabsKey) {
-    const alResult = await fetchFromAirLabs(param, value, airLabsKey, targetDate);
-    if (alResult.ok) {
-      const warnings = primaryError
-        ? [
-            `AviationStack unavailable (${primaryError.message}); served via AirLabs.`,
-            ...alResult.warnings,
-          ]
-        : alResult.warnings;
-      return finalizeSuccess(cacheKey, "airlabs", alResult.leg, warnings);
-    }
-
-    if (alResult.status === 429 || alResult.status >= 500) {
-      return tryStaleFallback(alResult.status, alResult.message);
-    }
-    return {
-      status: alResult.status,
-      body: {
-        error: primaryError
-          ? `${primaryError.message} AirLabs fallback also failed: ${alResult.message}`
-          : alResult.message,
-      },
+    failure = {
+      status: result.status,
+      message: failure ? `${failure.message} ${name} fallback also failed: ${result.message}` : result.message,
     };
   }
-
-  return tryStaleFallback(
-    primaryError?.status ?? 502,
-    primaryError?.message ?? "No flight provider returned valid data."
-  );
+  if (!failure) {
+    return tryStaleFallback(429, "Flight providers are rate limited. Try again later.");
+  }
+  if (failure.status === 429 || failure.status >= 500) {
+    return tryStaleFallback(failure.status, failure.message);
+  }
+  return { status: failure.status, body: { error: failure.message } };
 }
 
 async function finalizeSuccess(
@@ -343,7 +354,7 @@ async function finalizeSuccess(
 
 type ProviderResult =
   | { ok: true; leg: FlightLeg; warnings: string[] }
-  | { ok: false; status: number; message: string };
+  | { ok: false; status: number; message: string; monthlyLimit?: boolean };
 
 async function fetchFromAviationStack(
   param: "flight_iata" | "flight_icao",
@@ -373,7 +384,10 @@ async function fetchFromAviationStack(
         payload.error.message ? sanitizeErrorMessage(payload.error.message) : undefined,
         res.status
       );
-      return { ok: false, status: mapped.status, message: mapped.message };
+      return {
+        ok: false, ...mapped,
+        monthlyLimit: payload.error.code?.toLowerCase() === "usage_limit_reached",
+      };
     }
 
     if (!res.ok) {
@@ -494,7 +508,10 @@ async function fetchFromAirLabs(
         payload.error.message ? sanitizeErrorMessage(payload.error.message) : undefined,
         res.status
       );
-      return { ok: false, status: mapped.status, message: mapped.message };
+      return {
+        ok: false, ...mapped,
+        monthlyLimit: payload.error.code?.toLowerCase() === "month_limit_exceeded",
+      };
     }
 
     if (!res.ok) {

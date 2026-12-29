@@ -365,6 +365,7 @@ async function lookupAirLabsByRegistration(
  * its departure airport using live ADSB.lol tail/hex position (and optional AirLabs).
  */
 export async function checkInboundAircraft(params: {
+  allowAirLabs?: boolean;
   originIata: string;
   registration?: string | null;
   hex?: string | null;
@@ -479,7 +480,7 @@ export async function checkInboundAircraft(params: {
     });
   }
 
-  if (reg) {
+  if (reg && params.allowAirLabs !== false) {
     const airLabsStatus = await lookupAirLabsByRegistration(reg, origin, nowMs);
     if (airLabsStatus) return airLabsStatus;
   }

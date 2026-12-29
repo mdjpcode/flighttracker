@@ -204,6 +204,21 @@ describe("checkInboundAircraft unavailable reasons", () => {
     }
   });
 
+  it("saves AirLabs quota on automatic checks when ADSB has no signal", async () => {
+    vi.stubEnv("AIRLABS_API_KEY", "test");
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ ac: [] }));
+    try {
+      const target = { originIata: "MAN", registration: "G-ABCD" };
+      await checkInboundAircraft({ ...target, allowAirLabs: false });
+      expect(spy.mock.calls.some(([url]) => String(url).includes("airlabs.co/"))).toBe(false);
+      await checkInboundAircraft(target);
+      expect(spy.mock.calls.some(([url]) => String(url).includes("airlabs.co/"))).toBe(true);
+    } finally {
+      spy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("flags no_signal when tail is known but ADSB.lol returns empty", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")

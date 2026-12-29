@@ -30,6 +30,7 @@ import {
 } from "@/lib/connectionRisk";
 import { isKnownGate } from "@/lib/cphTransfer";
 import { computeLegTelemetry } from "@/lib/flightMath";
+import { trackedLegs } from "@/lib/travelRefresh";
 import { getJourneyRefreshStatus, isPastFlight } from "@/lib/refreshStatus";
 import { buildShareQuery, copyShareLink, mergeSharedJourney, parseShareParams } from "@/lib/shareLink";
 import { sanitizeSavedJourneys } from "@/lib/storage";
@@ -66,6 +67,7 @@ type ViewMode = "journey" | "globe";
 interface StatusBanner {
   tone: "info" | "warning" | "error";
   message: string;
+  refreshIssue?: boolean;
 }
 
 const STORAGE_KEY = "aeroflight3d.journeys.v1";
@@ -381,7 +383,7 @@ export default function FlightTrackerApp() {
   const effectiveNowMs = clockNow ? clockNow.getTime() : nowMs;
 
   const refreshStatus = useMemo(
-    () => getJourneyRefreshStatus(computedLegs, effectiveNowMs),
+    () => getJourneyRefreshStatus(trackedLegs(computedLegs, effectiveNowMs), effectiveNowMs),
     [computedLegs, effectiveNowMs]
   );
 
@@ -682,18 +684,21 @@ export default function FlightTrackerApp() {
 
           return {
             id: leg.id,
+            nearDeparture: effectiveNowMs >= Date.parse(leg.scheduledDepartureUtc) - 2 * 3600_000 &&
+              effectiveNowMs <= Date.parse(leg.estimatedDepartureUtc) + 2 * 3600_000,
             originIata: leg.originIata,
             reg: effectiveReg,
             hex: useApiHex ? leg.icao24 || leg.livePosition?.icao24 || "" : "",
             callsign: leg.callsign || "",
           };
         }),
-    [computedLegs]
+    [computedLegs, effectiveNowMs]
   );
 
   const inboundTargetsKey = useMemo(
     () =>
       inboundLegTargets
+        .filter((t) => t.nearDeparture)
         .map((t) => `${t.id}:${t.originIata}:${t.reg}:${t.hex}:${t.callsign}`)
         .join("|"),
     [inboundLegTargets]
@@ -706,8 +711,9 @@ export default function FlightTrackerApp() {
       reg: string;
       hex: string;
       callsign: string;
-    }): Promise<{ id: string; status?: InboundAircraftStatus; error?: string }> => {
+    }, automatic = false): Promise<{ id: string; status?: InboundAircraftStatus; error?: string }> => {
       const query = new URLSearchParams({ origin: target.originIata });
+      if (automatic) query.set("automatic", "1");
       if (target.reg) query.set("reg", target.reg);
       if (target.hex) query.set("hex", target.hex);
       if (target.callsign) query.set("callsign", target.callsign);
@@ -736,14 +742,15 @@ export default function FlightTrackerApp() {
   );
 
   useEffect(() => {
-    if (inboundLegTargets.length === 0) return;
+    const targets = inboundLegTargets.filter((target) => target.nearDeparture);
+    if (!targets.length || isOffline || document.visibilityState !== "visible") return;
 
     let cancelled = false;
     Promise.resolve().then(async () => {
       if (cancelled) return;
-      setInboundLoadingLegIds(new Set(inboundLegTargets.map((t) => t.id)));
+      setInboundLoadingLegIds(new Set(targets.map((t) => t.id)));
 
-      const updates = await Promise.all(inboundLegTargets.map(fetchInboundTarget));
+      const updates = await Promise.all(targets.map((target) => fetchInboundTarget(target, true)));
 
       if (cancelled) return;
       setInboundByLegId((prev) => {
@@ -767,7 +774,7 @@ export default function FlightTrackerApp() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inboundTargetsKey, inboundRefreshSignal, fetchInboundTarget]);
+  }, [inboundTargetsKey, inboundRefreshSignal, fetchInboundTarget, isOffline]);
 
   const handleCheckInboundLeg = useCallback(
     async (legId: string) => {
@@ -907,17 +914,17 @@ export default function FlightTrackerApp() {
     setShowCustomModal(true);
   }, []);
 
-  const handleRefreshJourney = useCallback(async () => {
+  const handleRefreshJourney = useCallback(async (autoIds?: Set<string>) => {
     if (!currentJourney) return;
     const now = Date.now();
     const eligible = computeJourneyLegs(currentJourney.legs, now).filter(
-      (leg) => !isPastFlight(leg, now)
+      (leg) => !isPastFlight(leg, now) && (!autoIds || autoIds.has(leg.id))
     );
     if (!eligible.length) return;
     const eligibleIds = new Set(eligible.map((leg) => leg.id));
     const unavailable: string[] = [];
     setIsRefreshing(true);
-    setBanner(null);
+    if (!autoIds) setBanner(null);
 
     const failures: string[] = [];
     const warnings: string[] = [];
@@ -937,7 +944,7 @@ export default function FlightTrackerApp() {
             }
             const params = new URLSearchParams({
               flight: leg.flightNumber,
-              refresh: "1",
+              refresh: autoIds ? "auto" : "1",
             });
             if (targetDate) params.set("date", targetDate);
             const res = await fetch(`/api/flights?${params.toString()}`);
@@ -953,6 +960,13 @@ export default function FlightTrackerApp() {
               return leg;
             }
             if (res.ok && data.leg) {
+              if (data.source?.endsWith("-stale") || (
+                leg.lastUpdatedUtc && data.leg.lastUpdatedUtc &&
+                Date.parse(data.leg.lastUpdatedUtc) < Date.parse(leg.lastUpdatedUtc)
+              )) {
+                warnings.push(`${leg.flightNumber} has no newer update. Keeping saved details.`);
+                return leg;
+              }
               if (data.leg.flightDate !== targetDate || data.leg.originIata !== leg.originIata) {
                 failures.push(leg.flightNumber + ": date or origin mismatch");
                 return leg;
@@ -963,7 +977,7 @@ export default function FlightTrackerApp() {
                 sourcesUsed.add("AviationStack");
               }
               if (data.livePositionSource === "adsb.lol") sourcesUsed.add("ADSB.lol");
-              if (data.warning) warnings.push(`${leg.flightNumber}: ${data.warning}`);
+              if (!autoIds && data.warning) warnings.push(`${leg.flightNumber}: ${data.warning}`);
               return {
                 ...data.leg,
                 id: leg.id,
@@ -1008,13 +1022,17 @@ export default function FlightTrackerApp() {
       if (failures.length > 0) {
         setBanner({
           tone: "error",
+          refreshIssue: true,
           message: `Refresh issues — ${failures.join(" | ")}`,
         });
       } else if (warnings.length > 0) {
         setBanner({
           tone: "warning",
+          refreshIssue: true,
           message: warnings.join(" | "),
         });
+      } else if (autoIds) {
+        setBanner((prev) => prev?.refreshIssue ? null : prev);
       } else {
         const providerLabel =
           sourcesUsed.size > 0 ? Array.from(sourcesUsed).join(" + ") : "live feed";
@@ -1028,7 +1046,7 @@ export default function FlightTrackerApp() {
     }
   }, [currentJourney]);
 
-  useTravelRefresh(currentJourney, isRefreshing || isOffline, handleRefreshJourney);
+  useTravelRefresh(computedLegs, isRefreshing || isOffline, handleRefreshJourney);
 
   const activeBanner =
     banner ??
@@ -1166,7 +1184,7 @@ export default function FlightTrackerApp() {
               onDeleteJourney={handleDeleteJourney}
               onShareJourney={handleShareJourney}
               shareCopied={shareCopied}
-              onRefreshJourney={handleRefreshJourney}
+              onRefreshJourney={() => void handleRefreshJourney()}
               isRefreshing={isRefreshing}
               nowMs={effectiveNowMs}
               isOffline={isOffline}
@@ -1356,7 +1374,7 @@ export default function FlightTrackerApp() {
 
                   {!refreshStatus.isPast && <button
                     type="button"
-                    onClick={handleRefreshJourney}
+                    onClick={() => void handleRefreshJourney()}
                     disabled={isRefreshing}
                     aria-label={
                       refreshStatus.isStale

@@ -37,6 +37,7 @@ import {
   buildOfficialCheckLinks,
   detectJourneyDateWarning,
 } from "@/lib/officialLinks";
+import { trackedLegs } from "@/lib/travelRefresh";
 import { getJourneyRefreshStatus } from "@/lib/refreshStatus";
 import type {
   AircraftEnrichment,
@@ -358,14 +359,14 @@ export default function JourneyPanel({
       </>
     );
   const outbound = legs.find((leg) => leg.id === worstRisk?.toLegId);
-  const refreshStatus = getJourneyRefreshStatus(legs, nowMs);
+  const refreshStatus = getJourneyRefreshStatus(trackedLegs(legs, nowMs), nowMs);
   const dateWarning = detectJourneyDateWarning(legs);
   const whatsappSummary = buildWhatsAppSummaryText(legs, worstRisk, { nowMs });
   const whatsappUrl = whatsappSummary
     ? buildWhatsAppUrl(whatsappSummary)
     : null;
   const lastUpdatedTitle = refreshStatus.lastUpdatedUtc
-    ? `Oldest leg synced at ${new Date(refreshStatus.lastUpdatedUtc).toISOString()}`
+    ? `Oldest tracked flight synced at ${new Date(refreshStatus.lastUpdatedUtc).toISOString()}`
     : undefined;
   const displayTravelDate = currentJourney.travelDate ?? legs[0]?.flightDate;
 
