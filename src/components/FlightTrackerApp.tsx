@@ -971,7 +971,9 @@ export default function FlightTrackerApp() {
                 return leg;
               }
               updatedCount += 1;
-              if (data.source?.startsWith("aviationstack")) {
+              if (data.source?.startsWith("aerodatabox")) {
+                sourcesUsed.add("AeroDataBox");
+              } else if (data.source?.startsWith("aviationstack")) {
                 sourcesUsed.add("AviationStack");
               }
               if (data.livePositionSource === "adsb.lol") sourcesUsed.add("ADSB.lol");
@@ -1044,7 +1046,14 @@ export default function FlightTrackerApp() {
     }
   }, [currentJourney]);
 
-  useTravelRefresh(computedLegs, isRefreshing || isOffline || !health?.aviationStackConfigured, handleRefreshJourney);
+  const anyFlightsProviderConfigured = Boolean(
+    health?.aeroDataBoxConfigured || health?.aviationStackConfigured
+  );
+  useTravelRefresh(
+    computedLegs,
+    isRefreshing || isOffline || !anyFlightsProviderConfigured,
+    handleRefreshJourney
+  );
 
   const activeBanner =
     banner ??
@@ -1052,9 +1061,7 @@ export default function FlightTrackerApp() {
       ? { tone: "warning" as const, message: mapWarning }
       : null);
 
-  const flightsConfigured = health
-    ? health.aviationStackConfigured
-    : true;
+  const flightsConfigured = health ? anyFlightsProviderConfigured : true;
 
   const isGlobeView = viewMode === "globe";
 
@@ -1350,7 +1357,9 @@ export default function FlightTrackerApp() {
                           {activeTelemetry.isLivePosition
                             ? activeLeg.livePosition?.source === "adsb.lol"
                               ? "Live ADSB.lol"
-                              : "Live GPS"
+                              : activeLeg.livePosition?.source === "aerodatabox"
+                                ? "Live AeroDataBox"
+                                : "Live GPS"
                             : "Schedule est."}
                         </span>{" "}
                         · {Math.round(activeTelemetry.remainingNm * NM_TO_MILES)} mi left

@@ -120,4 +120,36 @@ describe("storage sanitization", () => {
     expect(journey.legs[1].arrivalBaggage).toBeUndefined();
     expect(journey.legs[2].arrivalBaggage).toBeUndefined();
   });
+
+  it("preserves aerodatabox dataSource and livePosition source", () => {
+    const [journey] = sanitizeSavedJourneys([
+      {
+        id: "j-adb",
+        legs: [
+          {
+            id: "adb-1",
+            flightNumber: "KL1072",
+            originIata: "MAN",
+            destinationIata: "AMS",
+            scheduledDepartureUtc: "2026-12-26T10:30:00.000Z",
+            scheduledArrivalUtc: "2026-12-26T12:00:00.000Z",
+            dataSource: "aerodatabox",
+            livePosition: {
+              lat: 52.8,
+              lon: 2.1,
+              altitudeFt: 35000,
+              groundSpeedKts: 446,
+              headingDeg: 108,
+              verticalRateFpm: 0,
+              updatedAtUtc: "2026-12-26T11:14:30.000Z",
+              source: "aerodatabox",
+            },
+          },
+        ],
+      },
+    ]);
+
+    expect(journey.legs[0].dataSource).toBe("aerodatabox");
+    expect(journey.legs[0].livePosition?.source).toBe("aerodatabox");
+  });
 });

@@ -384,8 +384,8 @@ export default function JourneySetupForm({
           <div className="flex items-start gap-2.5 rounded-2xl bg-md-amber-container px-3.5 py-2.5 text-xs text-md-on-amber-container">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
-              Live schedules need AviationStack. ADSB.lol provides aircraft positions. Enter ticket
-              times manually below.
+              Live schedules need AeroDataBox or AviationStack. ADSB.lol provides aircraft
+              positions. Enter ticket times manually below.
             </span>
           </div>
         )}

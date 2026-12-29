@@ -8,11 +8,11 @@ Mobile-first flight journey and connection tracker built for regular family trip
 - **Single-ticket transfer buffer**: displays one simple number in minutes — **Red** (`< 45 min` or cancelled), **Amber** (`45–70 min`), **Green** (`71+ min`).
 - **Last-update status & prominent refresh**: shows how long ago the live data was fetched alongside a high-visibility **Refresh** button; both turn **red** if data is 20+ minutes old.
 - **One-tap WhatsApp status summary**: opens WhatsApp (`wa.me`) with a message auto-tailored to the trip phase — pre-departure, Leg 1 airborne, layover countdown/gate, final-leg pickup mode, landed (+ baggage belt), or tight/missed/cancelled alerts.
-- **Arrival baggage belt**: maps and displays `arrival.baggage` (AviationStack) as a badge on arrival legs (`Belt TBD` on final/landed arrivals until published).
+- **Arrival baggage belt**: maps and displays arrival baggage reclaim belts (`arrival.baggageBelt` from AeroDataBox / `arrival.baggage` from AviationStack) as a badge on arrival legs (`Belt TBD` on final/landed arrivals until published).
 - **Offline PWA support**: includes app icons, web manifest, and a production service worker (`public/sw.js`) that caches the app shell, static assets, and last-known API responses alongside `localStorage` trip persistence and an offline indicator.
 - **CPH gate walk, security & passport lookup**: when both CPH gates are known, estimates pier-to-pier walking time locally (calibrated from CPH map samples, with a direct link to verify live on `cph.dk/en/practical/cph-map`) and fetches live queue times from the official CPH Wait Time API (`/api/cph-transfer`) with a manual Refresh button. Displays live Security wait times when CPH only publishes `security`, alongside live passport queues (or a clearly labeled `est. 2–8 min` typical range if CPH does not expose a passport checkpoint).
 - **Pre-departure inbound aircraft check**: checks whether the incoming aircraft has arrived at the departure airport via ADSB.lol and `adsbdb` route lookup (`/api/inbound`).
-- **Live flight status & GPS**: Optional AviationStack schedules (`/api/flights`) and **ADSB.lol** live GPS position enrichment for airborne flights.
+- **Live flight status & GPS**: **AeroDataBox** (via RapidAPI) primary schedules with automatic **AviationStack** fallback (`/api/flights`), plus **ADSB.lol** live GPS position enrichment for airborne flights.
 - **Unified Airport Weather**: live temperature, wind (mph), gusts, and plain-English conditions via `/api/weather` — including **Palanga / Klaipėda (`PLQ`)** wind direction, runway `01/19` crosswind, and calm/breezy/strong/severe status inline.
 - **Collapsible aircraft photo & details**: optional Planespotters.net photo and airframe info (`/api/aircraft`).
 - **Optional 3D Globe view**: lazy-loaded CesiumJS globe with `3D` / `2D` modes, RainViewer precipitation radar loop (`/api/radar`), and airport pins — only downloaded when switched to.
@@ -21,7 +21,8 @@ Mobile-first flight journey and connection tracker built for regular family trip
 ## Environment Variables
 Copy `.env.example` to `.env.local` (or configure in Vercel Project Settings → Environment Variables):
 
-- `AVIATIONSTACK_API_KEY` *(server-only — optional for flight schedules)*
+- `AERODATABOX_API_KEY` *(server-only — primary flight schedules via RapidAPI `aerodatabox.p.rapidapi.com`)*
+- `AVIATIONSTACK_API_KEY` *(optional fallback, server-only — used automatically if AeroDataBox is unset, rate-limited, or unavailable)*
 - `ADSBLOL_API_KEY` *(optional, server-only — raises ADSB.lol live GPS quota from 500 to 1,000 req/day)*
 - `CPH_API_KEY` *(optional, server-only — Copenhagen Airport Developer Portal Starter key for live passport control wait times at CPH)*
 - `NEXT_PUBLIC_CESIUM_ION_TOKEN` *(optional — enables Cesium World Imagery & World Terrain in Globe view; falls back to OpenStreetMap)*
@@ -39,7 +40,7 @@ npm run build   # copies Cesium assets & runs Next.js production build
 
 ## ADSB.lol tracking
 
-Set `ADSBLOL_API_KEY` server-side and redeploy. The health endpoint reports whether the key is configured. ADSB.lol supplies aircraft telemetry by callsign, registration or hex. It cannot retrieve schedules, gates or cancellations. Without AviationStack, enter local ticket times and use the inbound aircraft check with a known tail number.
+Set `ADSBLOL_API_KEY` server-side and redeploy. The health endpoint reports whether the key is configured. ADSB.lol supplies aircraft telemetry by callsign, registration or hex. It cannot retrieve schedules, gates or cancellations. Without AeroDataBox or AviationStack, enter local ticket times and use the inbound aircraft check with a known tail number.
 
 The app limits requests per running server instance (20 per 30 seconds, 120 per minute, 300 per hour, 1,000 per UTC day with a key) and counts successful payload bytes toward 1 GB per UTC day. HTTP 429 pauses all ADSB.lol lookup types on that instance until `Retry-After`. Counters do not persist across restarts or coordinate multiple server instances.
 

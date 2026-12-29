@@ -32,8 +32,8 @@ export interface Airport {
   transferNote: string;
 }
 
-export type LivePositionSource = "aviationstack" | "adsb.lol";
-export type FlightDataSource = "aviationstack";
+export type LivePositionSource = "aerodatabox" | "aviationstack" | "adsb.lol";
+export type FlightDataSource = "aerodatabox" | "aviationstack";
 
 export interface LivePosition {
   lat: number;
@@ -80,7 +80,7 @@ export interface FlightLeg {
   arrivalDelayMinutes?: number;
   cruiseAltitudeFt: number;
   cruiseSpeedKts: number;
-  /** Real-time telemetry when provided by AviationStack or ADSB.lol. */
+  /** Real-time telemetry when provided by AeroDataBox, AviationStack, or ADSB.lol. */
   livePosition?: LivePosition;
   dataSource?: FlightDataSource;
   lastUpdatedUtc?: string;
@@ -274,6 +274,7 @@ export interface CphTransferInfo {
 }
 
 export interface HealthStatus {
+  aeroDataBoxConfigured: boolean;
   aviationStackConfigured: boolean;
   adsbLolKeyConfigured: boolean;
   cphApiConfigured: boolean;

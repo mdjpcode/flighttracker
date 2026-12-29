@@ -5,6 +5,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   const status: HealthStatus = {
+    aeroDataBoxConfigured: Boolean(process.env.AERODATABOX_API_KEY?.trim()),
     aviationStackConfigured: Boolean(process.env.AVIATIONSTACK_API_KEY?.trim()),
     adsbLolKeyConfigured: Boolean(process.env.ADSBLOL_API_KEY?.trim()),
     cphApiConfigured: Boolean(process.env.CPH_API_KEY?.trim()),

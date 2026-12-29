@@ -7,6 +7,7 @@ export function sanitizeErrorMessage(message: string): string {
     .replace(/access_key=[^&\s"']+/gi, "access_key=[REDACTED]")
     .replace(/api[_-]key=[^&\s"']+/gi, "api_key=[REDACTED]")
     .replace(/x-api-key\s*:\s*[^\s"']+/gi, "x-api-key: [REDACTED]")
+    .replace(/x-rapidapi-key\s*:\s*[^\s"']+/gi, "x-rapidapi-key: [REDACTED]")
     .replace(/(^|[\s,])api-key\s*:\s*[^\s"']+/gi, "$1API-Key: [REDACTED]")
     .replace(/client_secret=[^&\s"']+/gi, "client_secret=[REDACTED]")
     .replace(/authorization:\s*bearer\s+[^\s"']+/gi, "Authorization: Bearer [REDACTED]");

@@ -1,4 +1,15 @@
 import { fetchAdsbLolPosition, resetAdsbLolCache } from "@/lib/adsbLol";
+import {
+  AERODATABOX_RAPIDAPI_HOST,
+  buildAeroDataBoxFlightUrl,
+  classifyAeroDataBoxError,
+  collectAeroDataBoxAvailableDates,
+  mapAeroDataBoxToLeg,
+  parseRetryAfterMs,
+  selectBestAeroDataBoxCandidate,
+  type AeroDataBoxErrorPayload,
+  type AeroDataBoxFlightItem,
+} from "@/lib/aeroDataBox";
 import { lookupAirportServer } from "@/lib/airportLookup";
 import {
   classifyAviationStackError,
@@ -10,7 +21,7 @@ import {
   type AviationStackFlightItem,
 } from "@/lib/aviationStack";
 import { fetchWithTimeout, safeReadJson, sanitizeErrorMessage } from "@/lib/http";
-import type { FlightDataSource, FlightLeg } from "@/lib/types";
+import type { FlightDataSource, FlightLeg, LivePositionSource } from "@/lib/types";
 
 const CACHE_TTL_MS = 10 * 60_000; // 10 minutes to conserve free-tier quota
 const REFRESH_COOLDOWN_MS = 60_000; // Avoid burning schedule quota on rapid manual refreshes
@@ -24,6 +35,9 @@ interface CacheEntry {
 }
 
 export type FlightLookupSource =
+  | "aerodatabox"
+  | "aerodatabox-cache"
+  | "aerodatabox-stale"
   | "aviationstack"
   | "aviationstack-cache"
   | "aviationstack-stale";
@@ -33,7 +47,7 @@ export interface FlightLookupResult {
   body: {
     leg?: FlightLeg;
     source?: FlightLookupSource;
-    livePositionSource?: "aviationstack" | "adsb.lol";
+    livePositionSource?: LivePositionSource;
     cachedAt?: string;
     warning?: string;
     error?: string;
@@ -43,6 +57,10 @@ export interface FlightLookupResult {
 interface AviationStackResponse {
   data?: AviationStackFlightItem[];
   error?: { code?: string; message?: string };
+}
+
+function providerDisplayName(provider: FlightDataSource): string {
+  return provider === "aerodatabox" ? "AeroDataBox" : "AviationStack";
 }
 
 // Like the schedule cache, rate-limit state belongs to this warm server instance.
@@ -77,7 +95,7 @@ async function enrichLegWithAdsbLol(leg: FlightLeg): Promise<{ leg: FlightLeg; e
   if (leg.status !== "in_flight") {
     return { leg, enriched: false };
   }
-  // Keep AviationStack live positions if they are already present and fresh (< 2 min)
+  // Keep schedule-provider live positions if they are already present and fresh (< 2 min)
   if (leg.livePosition && leg.livePosition.source !== "adsb.lol") {
     const ageMs = Date.now() - new Date(leg.livePosition.updatedAtUtc).getTime();
     if (Number.isFinite(ageMs) && ageMs < 2 * 60_000) {
@@ -186,13 +204,14 @@ export async function lookupLiveFlight(
     }
   }
 
+  const aeroDataBoxKey = process.env.AERODATABOX_API_KEY?.trim();
   const aviationStackKey = process.env.AVIATIONSTACK_API_KEY?.trim();
-  if (!aviationStackKey) {
+  if (!aeroDataBoxKey && !aviationStackKey) {
     return {
       status: 503,
       body: {
         error:
-          "Live schedules require AVIATIONSTACK_API_KEY. You can enter your ticket times manually.",
+          "Live schedules require AERODATABOX_API_KEY or AVIATIONSTACK_API_KEY. You can enter your ticket times manually.",
       },
     };
   }
@@ -211,6 +230,7 @@ export async function lookupLiveFlight(
     value: parsed.value,
     targetDate,
     cacheKey,
+    aeroDataBoxKey,
     aviationStackKey,
     staleEntry: cached,
   });
@@ -237,10 +257,12 @@ async function resolveFlightAcrossProviders(args: {
   value: string;
   targetDate?: string;
   cacheKey: string;
-  aviationStackKey: string;
+  aeroDataBoxKey?: string;
+  aviationStackKey?: string;
   staleEntry?: CacheEntry;
 }): Promise<FlightLookupResult> {
-  const { param, value, targetDate, cacheKey, aviationStackKey, staleEntry } = args;
+  const { param, value, targetDate, cacheKey, aeroDataBoxKey, aviationStackKey, staleEntry } =
+    args;
 
   const tryStaleFallback = (status: number, message: string): FlightLookupResult => {
     if (staleEntry && Date.now() - staleEntry.fetchedAt < 6 * 60 * 60_000) {
@@ -262,21 +284,64 @@ async function resolveFlightAcrossProviders(args: {
     return { status, body: { error: message } };
   };
 
-  if (Date.now() < (retryAfter.get("aviationstack") ?? 0)) {
-    return tryStaleFallback(429, "AviationStack is rate limited. Enter ticket times manually or try later.");
+  // AeroDataBox is primary; AviationStack serves as automatic fallback when configured.
+  const configuredProviders: Array<{ provider: FlightDataSource; key: string }> = [];
+  if (aeroDataBoxKey) configuredProviders.push({ provider: "aerodatabox", key: aeroDataBoxKey });
+  if (aviationStackKey) {
+    configuredProviders.push({ provider: "aviationstack", key: aviationStackKey });
   }
-  const result = await fetchFromAviationStack(param, value, aviationStackKey, targetDate);
-  if (result.ok) {
-    return finalizeSuccess(cacheKey, "aviationstack", result.leg, result.warnings);
+
+  let failure: { status: number; message: string } | undefined;
+  let hadTransientFailure = false;
+
+  for (const { provider, key } of configuredProviders) {
+    if (Date.now() < (retryAfter.get(provider) ?? 0)) {
+      hadTransientFailure = true;
+      continue;
+    }
+
+    const result =
+      provider === "aerodatabox"
+        ? await fetchFromAeroDataBox(param, value, key, targetDate)
+        : await fetchFromAviationStack(param, value, key, targetDate);
+
+    const name = providerDisplayName(provider);
+    if (result.ok) {
+      const warnings = failure
+        ? [`${failure.message} Served via ${name}.`, ...result.warnings]
+        : result.warnings;
+      return finalizeSuccess(cacheKey, provider, result.leg, warnings);
+    }
+
+    if (result.status === 429) {
+      const defaultCooldown = result.monthlyLimit ? 6 * 60 * 60_000 : 60_000;
+      const cooldown = Math.max(result.retryAfterMs ?? 0, defaultCooldown);
+      retryAfter.set(provider, Date.now() + cooldown);
+    }
+    if (result.status === 429 || result.status >= 500) {
+      hadTransientFailure = true;
+    }
+
+    failure = {
+      status: result.status,
+      message: failure
+        ? `${failure.message} ${name} fallback also failed: ${result.message}`
+        : result.message,
+    };
   }
-  if (result.status === 429) {
-    const cooldown = result.monthlyLimit ? 6 * 60 * 60_000 : 60_000;
-    retryAfter.set("aviationstack", Date.now() + cooldown);
+
+  if (!failure) {
+    const rateLimitedMsg =
+      configuredProviders.length === 1
+        ? `${providerDisplayName(configuredProviders[0].provider)} is rate limited. Enter ticket times manually or try later.`
+        : "Flight providers are rate limited. Enter ticket times manually or try later.";
+    return tryStaleFallback(429, rateLimitedMsg);
   }
-  if (result.status === 429 || result.status >= 500) {
-    return tryStaleFallback(result.status, result.message);
+
+  if (failure.status === 429 || failure.status >= 500 || hadTransientFailure) {
+    return tryStaleFallback(failure.status, failure.message);
   }
-  return { status: result.status, body: { error: result.message } };
+  return { status: failure.status, body: { error: failure.message } };
 }
 
 async function finalizeSuccess(
@@ -299,7 +364,7 @@ async function finalizeSuccess(
   const warnings = [...initialWarnings];
   if (leg.status === "in_flight" && !leg.livePosition) {
     warnings.push(
-      `No live GPS position from AviationStack or ADSB.lol yet; showing schedule-based progress.`
+      `No live GPS position from ${providerDisplayName(provider)} or ADSB.lol yet; showing schedule-based progress.`
     );
   } else if (enriched) {
     warnings.push("Live 3D position enriched via ADSB.lol (ODbL 1.0).");
@@ -319,7 +384,160 @@ async function finalizeSuccess(
 
 type ProviderResult =
   | { ok: true; leg: FlightLeg; warnings: string[] }
-  | { ok: false; status: number; message: string; monthlyLimit?: boolean };
+  | { ok: false; status: number; message: string; monthlyLimit?: boolean; retryAfterMs?: number };
+
+async function fetchFromAeroDataBox(
+  param: "flight_iata" | "flight_icao",
+  value: string,
+  apiKey: string,
+  targetDate?: string
+): Promise<ProviderResult> {
+  try {
+    const url = buildAeroDataBoxFlightUrl(param, value, targetDate);
+
+    const res = await fetchWithTimeout(
+      url,
+      {
+        headers: {
+          "X-RapidAPI-Key": apiKey,
+          "X-RapidAPI-Host": AERODATABOX_RAPIDAPI_HOST,
+          Accept: "application/json",
+          "User-Agent": "AeroFlight3D/1.0",
+        },
+        cache: "no-store",
+      },
+      8000
+    );
+
+    if (res.status === 204) {
+      if (targetDate) {
+        return {
+          ok: false,
+          status: 404,
+          message: `No live record for ${value} on ${targetDate} in AeroDataBox. Live feeds usually cover flights close to today; enter times manually for earlier or later dates.`,
+        };
+      }
+      const hint =
+        param === "flight_iata"
+          ? " Verify the 2-letter airline code (e.g. U2 for easyJet, FR for Ryanair, BA for British Airways)."
+          : " Try the passenger IATA code (e.g. U2801 instead of EZY801).";
+      return {
+        ok: false,
+        status: 404,
+        message: `No active or scheduled flight found for ${value} in AeroDataBox.${hint}`,
+      };
+    }
+
+    const payload = await safeReadJson<AeroDataBoxFlightItem[] | AeroDataBoxErrorPayload>(res);
+
+    if (!res.ok) {
+      const errObj =
+        payload && !Array.isArray(payload) && typeof payload === "object"
+          ? (payload as AeroDataBoxErrorPayload)
+          : undefined;
+      const rawMessage = errObj?.message || errObj?.details || undefined;
+      const sanitized = rawMessage ? sanitizeErrorMessage(rawMessage) : undefined;
+      const mapped = classifyAeroDataBoxError(
+        sanitized,
+        res.status,
+        res.headers.get("x-ratelimit-requests-remaining")
+      );
+      const retryAfterMs =
+        res.status === 429 ? parseRetryAfterMs(res.headers.get("Retry-After")) : null;
+      return {
+        ok: false,
+        ...mapped,
+        ...(retryAfterMs ? { retryAfterMs } : {}),
+      };
+    }
+
+    if (!Array.isArray(payload)) {
+      return {
+        ok: false,
+        status: 502,
+        message: "AeroDataBox returned an unexpected non-JSON or empty response.",
+      };
+    }
+
+    if (payload.length === 0) {
+      if (targetDate) {
+        return {
+          ok: false,
+          status: 404,
+          message: `No live record for ${value} on ${targetDate} in AeroDataBox. Live feeds usually cover flights close to today; enter times manually for earlier or later dates.`,
+        };
+      }
+      return {
+        ok: false,
+        status: 404,
+        message: `No active or scheduled flight found for ${value} in AeroDataBox.`,
+      };
+    }
+
+    const nowMs = Date.now();
+    const best = selectBestAeroDataBoxCandidate(payload, nowMs, targetDate);
+    if (!best) {
+      if (targetDate) {
+        const availableDates = collectAeroDataBoxAvailableDates(payload);
+        const datesNote =
+          availableDates.length > 0
+            ? ` Available live dates: ${availableDates.join(", ")}.`
+            : "";
+        return {
+          ok: false,
+          status: 404,
+          message: `No live record for ${value} on ${targetDate}.${datesNote} Live feeds usually cover flights close to today; enter times manually for earlier or later dates.`,
+        };
+      }
+      return {
+        ok: false,
+        status: 422,
+        message: `Found ${payload.length} record(s) for ${value} in AeroDataBox, but none contained both airport codes and schedule times.`,
+      };
+    }
+
+    const originCode = best.departure?.airport?.iata?.trim().toUpperCase() ?? "";
+    const destCode = best.arrival?.airport?.iata?.trim().toUpperCase() ?? "";
+    const [originAirport, destinationAirport] = await Promise.all([
+      lookupAirportServer(originCode),
+      lookupAirportServer(destCode),
+    ]);
+
+    const leg = mapAeroDataBoxToLeg(best, {
+      nowMs,
+      originAirport,
+      destinationAirport,
+    });
+
+    if (!leg) {
+      return {
+        ok: false,
+        status: 422,
+        message: `Flight ${value} is missing valid origin/destination codes or departure/arrival timestamps.`,
+      };
+    }
+
+    const warnings: string[] = [];
+    if (!originAirport || !destinationAirport) {
+      const missing = [
+        !originAirport ? originCode : null,
+        !destinationAirport ? destCode : null,
+      ].filter(Boolean);
+      warnings.push(
+        `Coordinates unavailable for ${missing.join(", ")}; 3D route arc cannot be drawn for this leg.`
+      );
+    }
+
+    return { ok: true, leg, warnings };
+  } catch (error) {
+    const rawMsg = error instanceof Error ? error.message : "Unknown AeroDataBox error";
+    return {
+      ok: false,
+      status: 502,
+      message: `Failed to fetch AeroDataBox flight data (${sanitizeErrorMessage(rawMsg)}).`,
+    };
+  }
+}
 
 async function fetchFromAviationStack(
   param: "flight_iata" | "flight_icao",
@@ -350,7 +568,8 @@ async function fetchFromAviationStack(
         res.status
       );
       return {
-        ok: false, ...mapped,
+        ok: false,
+        ...mapped,
         monthlyLimit: payload.error.code?.toLowerCase() === "usage_limit_reached",
       };
     }

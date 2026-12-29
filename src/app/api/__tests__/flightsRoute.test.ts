@@ -5,9 +5,11 @@ import { resetFlightsCache } from "@/lib/flightsService";
 
 describe("/api/flights route", () => {
   const originalAsKey = process.env.AVIATIONSTACK_API_KEY;
+  const originalAdbKey = process.env.AERODATABOX_API_KEY;
 
   beforeEach(() => {
     resetFlightsCache();
+    delete process.env.AERODATABOX_API_KEY;
     process.env.AVIATIONSTACK_API_KEY = "test_secret_key_xyz";
   });
 
@@ -18,6 +20,11 @@ describe("/api/flights route", () => {
     } else {
       process.env.AVIATIONSTACK_API_KEY = originalAsKey;
     }
+    if (originalAdbKey === undefined) {
+      delete process.env.AERODATABOX_API_KEY;
+    } else {
+      process.env.AERODATABOX_API_KEY = originalAdbKey;
+    }
   });
 
   it("returns 400 for invalid flight numbers", async () => {
@@ -26,12 +33,14 @@ describe("/api/flights route", () => {
     expect(res.status).toBe(400);
   });
 
-  it("returns 503 when AVIATIONSTACK_API_KEY is set", async () => {
+  it("returns 503 when neither AERODATABOX_API_KEY nor AVIATIONSTACK_API_KEY is set", async () => {
+    delete process.env.AERODATABOX_API_KEY;
     delete process.env.AVIATIONSTACK_API_KEY;
     const req = new NextRequest("http://localhost/api/flights?flight=BA117");
     const res = await GET(req);
     expect(res.status).toBe(503);
     const body = (await res.json()) as { error: string };
+    expect(body.error).toMatch(/AERODATABOX_API_KEY/);
     expect(body.error).toMatch(/AVIATIONSTACK_API_KEY/);
   });
 
@@ -278,5 +287,172 @@ describe("/api/flights route", () => {
     clock.mockReturnValue(now + cooldown);
     await request("KL8502");
     expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses AeroDataBox as primary with RapidAPI headers, dateLocalRole=Departure, and CallSign for ICAO codes", async () => {
+    process.env.AERODATABOX_API_KEY = "rapid_secret_123";
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            {
+              number: "SK 540",
+              callSign: "SAS540",
+              status: "Expected",
+              codeshareStatus: "IsOperator",
+              airline: { name: "SAS" },
+              aircraft: { reg: "SE-ROZ", modeS: "4AA123", model: "Airbus A320neo" },
+              departure: {
+                airport: { iata: "MAN", timeZone: "Europe/London" },
+                scheduledTime: { utc: "2026-12-26 10:30Z", local: "2026-12-26 10:30+00:00" },
+                terminal: "2",
+                gate: "A8",
+              },
+              arrival: {
+                airport: { iata: "CPH", timeZone: "Europe/Copenhagen" },
+                scheduledTime: { utc: "2026-12-26 12:20Z", local: "2026-12-26 13:20+01:00" },
+                terminal: "3",
+                baggageBelt: "4",
+              },
+            },
+          ]),
+          { status: 200 }
+        )
+      );
+
+    const res = await GET(
+      new NextRequest("http://localhost/api/flights?flight=SAS540&date=2026-12-26")
+    );
+    expect(res.status).toBe(200);
+
+    const [calledUrl, calledInit] = fetchSpy.mock.calls[0] ?? [];
+    expect(String(calledUrl)).toBe(
+      "https://aerodatabox.p.rapidapi.com/flights/CallSign/SAS540/2026-12-26?withAircraftImage=false&withLocation=true&withFlightPlan=false&dateLocalRole=Departure"
+    );
+    expect((calledInit?.headers as Record<string, string>)?.["X-RapidAPI-Key"]).toBe(
+      "rapid_secret_123"
+    );
+    expect((calledInit?.headers as Record<string, string>)?.["X-RapidAPI-Host"]).toBe(
+      "aerodatabox.p.rapidapi.com"
+    );
+
+    const body = (await res.json()) as {
+      source: string;
+      leg: {
+        flightNumber: string;
+        registration: string;
+        icao24?: string;
+        arrivalBaggage?: string;
+        dataSource?: string;
+      };
+    };
+    expect(body.source).toBe("aerodatabox");
+    expect(body.leg.flightNumber).toBe("SK540");
+    expect(body.leg.registration).toBe("SE-ROZ");
+    expect(body.leg.icao24).toBe("4AA123");
+    expect(body.leg.arrivalBaggage).toBe("4");
+    expect(body.leg.dataSource).toBe("aerodatabox");
+  });
+
+  it("maps AeroDataBox 204 No Content to 404 when AviationStack is not configured", async () => {
+    process.env.AERODATABOX_API_KEY = "rapid_secret_123";
+    delete process.env.AVIATIONSTACK_API_KEY;
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    const res = await GET(
+      new NextRequest("http://localhost/api/flights?flight=KL1072&date=2026-12-29")
+    );
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toContain("KL1072");
+    expect(body.error).toContain("2026-12-29");
+  });
+
+  it("falls back to AviationStack when AeroDataBox hits monthly quota and respects 6h cooldown", async () => {
+    process.env.AERODATABOX_API_KEY = "rapid_secret_123";
+    process.env.AVIATIONSTACK_API_KEY = "as_fallback_key";
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+
+    const asPayload = (flight: string) =>
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              flight_date: "2026-12-26",
+              flight_status: "scheduled",
+              flight: { iata: flight },
+              airline: { name: "KLM" },
+              departure: {
+                iata: "MAN",
+                timezone: "Europe/London",
+                scheduled: "2026-12-26T10:30:00+00:00",
+              },
+              arrival: {
+                iata: "AMS",
+                timezone: "Europe/Amsterdam",
+                scheduled: "2026-12-26T13:00:00+00:00",
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            message:
+              "You have exceeded the MONTHLY quota for Requests on your current plan, BASIC. x-rapidapi-key: rapid_secret_123",
+          }),
+          { status: 429, headers: { "x-ratelimit-requests-remaining": "0" } }
+        )
+      )
+      .mockResolvedValueOnce(asPayload("KL1072"))
+      .mockResolvedValueOnce(asPayload("KL1074"));
+
+    const first = await GET(new NextRequest("http://localhost/api/flights?flight=KL1072"));
+    expect(first.status).toBe(200);
+    const firstBody = (await first.json()) as { source: string; warning?: string };
+    expect(firstBody.source).toBe("aviationstack");
+    expect(firstBody.warning).toMatch(/Served via AviationStack/i);
+    expect(firstBody.warning).not.toContain("rapid_secret_123");
+
+    // During 6h cooldown, AeroDataBox is skipped and AviationStack is called directly
+    clock.mockReturnValue(now + 60_000);
+    const second = await GET(new NextRequest("http://localhost/api/flights?flight=KL1074"));
+    expect(second.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(String(fetchSpy.mock.calls[2]?.[0])).toContain("api.aviationstack.com");
+  });
+
+  it("honors Retry-After header when AeroDataBox returns 429 burst limit", async () => {
+    process.env.AERODATABOX_API_KEY = "rapid_secret_123";
+    delete process.env.AVIATIONSTACK_API_KEY;
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify({ message: "Too many requests" }), {
+        status: 429,
+        headers: { "Retry-After": "120" },
+      })
+    );
+
+    expect((await GET(new NextRequest("http://localhost/api/flights?flight=KL1072"))).status).toBe(
+      429
+    );
+    clock.mockReturnValue(now + 119_000);
+    expect((await GET(new NextRequest("http://localhost/api/flights?flight=KL1074"))).status).toBe(
+      429
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    clock.mockReturnValue(now + 120_000);
+    await GET(new NextRequest("http://localhost/api/flights?flight=KL1074"));
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 });

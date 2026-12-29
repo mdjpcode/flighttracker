@@ -167,6 +167,7 @@ function formatWaitRange(
 
 function formatLiveSource(source?: LivePositionSource): string {
   if (source === "adsb.lol") return "Live GPS · ADSB.lol";
+  if (source === "aerodatabox") return "Live GPS · AeroDataBox";
   if (source === "aviationstack") return "Live GPS";
   return "Schedule est.";
 }
