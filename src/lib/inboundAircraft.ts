@@ -3,7 +3,7 @@ import {
   fetchAdsbLolPosition,
   type AdsbLolMatch,
 } from "./adsbLol";
-import { lookupAircraftEnrichment } from "./aircraftEnrichment";
+import { lookupAircraftRoute } from "./aircraftEnrichment";
 import { lookupAirportServer } from "./airportLookup";
 import { findNearestAirport } from "./airports";
 import { greatCircleDistanceNm } from "./flightMath";
@@ -301,14 +301,17 @@ async function lookupAirLabsByRegistration(
       checkedAtUtc,
     };
 
-    if (arr === origin.iata && status === "landed") {
+    const onGround = status === "landed" || status === "scheduled";
+    if (onGround && (distNm !== undefined
+      ? distNm * NM_TO_MILES <= NEAR_AIRPORT_RADIUS_MILES
+      : arr === origin.iata && status === "landed")) {
       return {
         ...common,
         state: "at_origin",
         currentAirport: toAirportRef(origin),
         routeProgressPct: 100,
         headline: `Plane is at ${origin.city} (${origin.iata})`,
-        detail: `${reg} has landed at ${origin.city} (${origin.iata})${dep ? ` from ${dep}` : ""}.`,
+        detail: `${reg} is at ${origin.city} (${origin.iata}).`,
         onGround: true,
       };
     }
@@ -328,7 +331,6 @@ async function lookupAirLabsByRegistration(
       };
     }
 
-    const onGround = status === "landed" || status === "scheduled";
     let currentAirport: InboundAirportRef | undefined;
     if (onGround && hasCoords) {
       const nearest = findNearestAirport(
@@ -414,13 +416,9 @@ export async function checkInboundAircraft(params: {
     let routeOriginIata: string | undefined;
     let routeDestIata: string | undefined;
     if (adsbMatch.callsign) {
-      const enrich = await lookupAircraftEnrichment({
-        callsign: adsbMatch.callsign,
-        reg: adsbMatch.registration ?? reg,
-        hex: adsbMatch.icao24 ?? hex,
-      });
-      routeOriginIata = enrich?.route?.originIata;
-      routeDestIata = enrich?.route?.destIata;
+      const route = await lookupAircraftRoute(adsbMatch.callsign, adsbMatch.registration ?? reg, adsbMatch.icao24 ?? hex);
+      routeOriginIata = route?.originIata;
+      routeDestIata = route?.destIata;
     }
 
     const [routeOriginAirport, routeDestAirport] = await Promise.all([

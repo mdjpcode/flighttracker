@@ -174,6 +174,7 @@ describe("checkInboundAircraft unavailable reasons", () => {
         scheduledCallsign: "KLM1071",
       });
       expect(status.state).toBe("at_origin");
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(status.registration).toBe("PH-EXZ");
       expect(status.headline).toBe("Plane is at Manchester (MAN)");
     } finally {

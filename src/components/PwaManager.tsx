@@ -24,8 +24,9 @@ export default function PwaManager({ onOnlineChange }: PwaManagerProps) {
       process.env.NODE_ENV === "production" &&
       "serviceWorker" in navigator
     ) {
+      const build = process.env.NEXT_PUBLIC_CACHE_VERSION;
       navigator.serviceWorker
-        .register("/sw.js", { scope: "/" })
+        .register("/sw.js?build=" + encodeURIComponent(build ?? "v2"), { scope: "/" })
         .catch(() => {
           // Non-fatal: app still works online and persists trips in localStorage.
         });

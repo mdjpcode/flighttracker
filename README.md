@@ -37,3 +37,11 @@ npm test        # Vitest unit & API route tests
 npm run lint    # ESLint
 npm run build   # copies Cesium assets & runs Next.js production build
 ```
+
+## Refresh and transfer estimates
+
+Visible, fully live journeys refresh every ten minutes from two hours before a leg's scheduled departure until two hours after its expected arrival. Closing or hiding the page pauses automatic requests. Manual and mixed journeys require manual refresh. GPS positions older than two minutes fall back to scheduled progress.
+
+The transfer card accepts your airline's gate closure allowance in minutes. For matching Copenhagen gates it can deduct walking and passport time when available. The result excludes security and deplaning. Always verify the boarding deadline with the airline. Completed journeys appear in Archive in the trip switcher.
+
+Use Node.js 24 and `npm ci` for the same checks as GitHub Actions. Tests block unmocked fetch requests.

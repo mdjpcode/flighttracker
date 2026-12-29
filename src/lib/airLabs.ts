@@ -4,6 +4,7 @@ import {
   parseAviationStackTimeToUtc,
   type MapFlightOptions,
 } from "./aviationStack";
+import { airportDate } from "./journeySetup";
 import type { FlightLeg, FlightStatus, LivePosition } from "./types";
 
 /**
@@ -69,8 +70,9 @@ export function mapAirLabsStatus(raw?: string | null): FlightStatus {
     case "cancelled":
     case "canceled":
       return "cancelled";
+    case "incident": return "incident";
+    case "diverted": return "diverted";
     case "delayed":
-    case "diverted":
       return "delayed";
     case "scheduled":
     default:
@@ -295,7 +297,7 @@ export function mapAirLabsToLeg(
 
   const localDepDate =
     normalizeFlightDate(item.dep_time?.slice(0, 10)) ??
-    normalizeFlightDate(item.dep_estimated?.slice(0, 10)) ??
+    airportDate(scheduledDepartureUtc, originTimezone) ??
     scheduledDepartureUtc.slice(0, 10);
 
   return {
@@ -328,6 +330,8 @@ export function mapAirLabsToLeg(
     arrivalBaggage: normalizeBaggageBelt(item.arr_baggage),
     status,
     delayMinutes,
+    departureDelayMinutes: item.dep_delayed == null ? legacyDelay : depDelay,
+    arrivalDelayMinutes: item.arr_delayed == null ? Math.max(depDelay, legacyDelay) : arrDelay,
     cruiseAltitudeFt: livePosition?.altitudeFt || 37000,
     cruiseSpeedKts: livePosition?.groundSpeedKts || 480,
     livePosition,

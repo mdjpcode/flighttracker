@@ -3,6 +3,8 @@ export type FlightStatus =
   | "boarding"
   | "in_flight"
   | "landed"
+  | "diverted"
+  | "incident"
   | "delayed"
   | "cancelled";
 
@@ -74,6 +76,8 @@ export interface FlightLeg {
   arrivalBaggage?: string;
   status: FlightStatus;
   delayMinutes: number;
+  departureDelayMinutes?: number;
+  arrivalDelayMinutes?: number;
   cruiseAltitudeFt: number;
   cruiseSpeedKts: number;
   /** Real-time telemetry when provided by AviationStack, AirLabs, or ADSB.lol. */

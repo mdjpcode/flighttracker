@@ -82,8 +82,8 @@ describe("aviationStack helpers", () => {
     expect(mapAviationStackStatus("active")).toBe("in_flight");
     expect(mapAviationStackStatus("landed")).toBe("landed");
     expect(mapAviationStackStatus("cancelled")).toBe("cancelled");
-    expect(mapAviationStackStatus("diverted")).toBe("delayed");
-    expect(mapAviationStackStatus("incident")).toBe("delayed");
+    expect(mapAviationStackStatus("diverted")).toBe("diverted");
+    expect(mapAviationStackStatus("incident")).toBe("incident");
     expect(mapAviationStackStatus("scheduled")).toBe("scheduled");
     expect(mapAviationStackStatus(null)).toBe("scheduled");
   });

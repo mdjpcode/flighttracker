@@ -224,6 +224,16 @@ async function lookupAdsbdb(
   }
 }
 
+export async function lookupAircraftRoute(callsign: string, reg?: string, hex?: string) {
+  if (!CALLSIGN_PATTERN.test(callsign)) return null;
+  const result = await lookupAdsbdb(
+    hex && HEX_PATTERN.test(hex) ? hex : undefined,
+    reg && REG_PATTERN.test(reg) ? reg : undefined,
+    callsign
+  );
+  return result?.route ?? null;
+}
+
 export async function lookupAircraftEnrichment(params: {
   hex?: string | null;
   reg?: string | null;

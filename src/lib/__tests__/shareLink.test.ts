@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildShareQuery, copyShareLink, parseShareParams } from "../shareLink";
+import { mergeSharedJourney, buildShareQuery, copyShareLink, parseShareParams } from "../shareLink";
 import type { Journey } from "../types";
 
 const SAMPLE_LIVE_JOURNEY: Journey = {
@@ -76,6 +76,8 @@ describe("shareLink", () => {
     const parsed = parseShareParams(new URLSearchParams(query));
     expect(parsed?.kind).toBe("manual");
     if (parsed?.kind === "manual") {
+      expect(parsed.journey.travelDate).toBe("2026-12-24");
+      expect(parsed.journey.legs[1].flightDate).toBe("2026-12-24");
       expect(parsed.journey.legs).toHaveLength(2);
       expect(parsed.journey.legs[0].flightNumber).toBe("KL1072");
       expect(parsed.journey.legs[1].destinationIata).toBe("PLQ");
@@ -220,4 +222,11 @@ describe("copyShareLink", () => {
   it("returns false when neither Clipboard API nor document is available", async () => {
     expect(await copyShareLink(url, {})).toBe(false);
   });
+});
+
+it("keeps other saved journeys and deduplicates repeated shared links", () => {
+  const other = { ...SAMPLE_LIVE_JOURNEY, id: "other", legs: SAMPLE_LIVE_JOURNEY.legs.slice(1) };
+  const first = mergeSharedJourney([other], SAMPLE_LIVE_JOURNEY);
+  const second = mergeSharedJourney(first, { ...SAMPLE_LIVE_JOURNEY, id: "new" });
+  expect(second.map(t => t.id)).toEqual(["j-live", "other"]);
 });

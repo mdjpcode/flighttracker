@@ -1,5 +1,6 @@
 "use client";
 
+import TransferEstimate from "./TransferEstimate";
 import { useState } from "react";
 import {
   AlertTriangle,
@@ -383,6 +384,7 @@ export default function JourneyPanel({
     );
   }
 
+  const outbound = legs.find(leg => leg.id === worstRisk?.toLegId);
   const refreshStatus = getJourneyRefreshStatus(legs, nowMs);
   const dateWarning = detectJourneyDateWarning(legs);
   const whatsappSummary = buildWhatsAppSummaryText(legs, worstRisk, { nowMs });
@@ -527,22 +529,29 @@ export default function JourneyPanel({
       {/* Saved Trip Switcher */}
       {journeys.length > 1 && (
         <div className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]">
-          {journeys.map((journey) => {
-            const active = journey.id === selectedJourneyId;
-            return (
-              <button
-                key={journey.id}
-                type="button"
-                onClick={() => onSelectJourney(journey.id)}
-                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
-                  active
-                    ? "bg-md-primary-container text-md-on-primary-container"
-                    : "bg-md-surface-container text-md-on-surface-variant hover:bg-md-surface-container-high"
-                }`}
-              >
-                {journey.title}
-              </button>
-            );
+          {[false, true].map(completed => {
+            const group = journeys.filter(j => j.legs.every(l => l.status === "landed") === completed);
+            if (!group.length) return null;
+            return <div key={String(completed)} className="flex items-center gap-2">
+              <span className="text-xs">{completed ? "Archive" : "Trips"}</span>
+              {group.map((journey) => {
+                const active = journey.id === selectedJourneyId;
+                return (
+                  <button
+                    key={journey.id}
+                    type="button"
+                    onClick={() => onSelectJourney(journey.id)}
+                    className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                      active
+                        ? "bg-md-primary-container text-md-on-primary-container"
+                        : "bg-md-surface-container text-md-on-surface-variant hover:bg-md-surface-container-high"
+                    }`}
+                  >
+                    {journey.title}
+                  </button>
+                );
+              })}
+            </div>;
           })}
         </div>
       )}
@@ -568,7 +577,7 @@ export default function JourneyPanel({
           <div className="flex items-center justify-between gap-4">
             <div>
               <p className="text-xs font-medium tracking-wider uppercase opacity-80">
-                Transfer buffer · {worstRisk.airportIata}
+                Transfer buffer · {worstRisk.airportIata} {worstRisk.airportChange && `→ ${worstRisk.toAirportIata} · allow for ground travel`}
               </p>
               <p className="mt-1 text-5xl font-bold tracking-tight tabular-nums sm:text-6xl">
                 {worstRisk.headline}
@@ -584,7 +593,7 @@ export default function JourneyPanel({
             <span className="text-sm font-bold">{worstRisk.toGate || "TBD"}</span>
           </div>
 
-          {worstRisk.airportIata === "CPH" && (
+          {!worstRisk.airportChange && worstRisk.airportIata === "CPH" && (
             <div className="mt-2.5 border-t border-current/10 pt-2.5 text-xs">
               {!(isKnownGate(worstRisk.fromGate) && isKnownGate(worstRisk.toGate)) ? (
                 <p className="text-[11px] opacity-75">
@@ -745,6 +754,8 @@ export default function JourneyPanel({
               )}
             </div>
           )}
+          {outbound && <TransferEstimate key={outbound.id} connection={worstRisk}
+            outbound={outbound} nowMs={nowMs} cph={cphTransferError ? null : cphTransfer} />}
         </section>
       )}
 
@@ -821,7 +832,9 @@ export default function JourneyPanel({
                       Cancelled
                     </span>
                   )}
-                  {leg.effectiveDelayMinutes > 0 ? (
+                  {["diverted", "incident"].includes(leg.status) || (leg.status === "delayed" && !leg.effectiveDelayMinutes) ? (
+                    <strong role="alert" className="text-md-error uppercase">{leg.status}</strong>
+                  ) : leg.effectiveDelayMinutes > 0 ? (
                     <span className="rounded-full bg-md-amber-container px-2.5 py-0.5 text-[11px] font-medium text-md-on-amber-container tabular-nums">
                       +{leg.effectiveDelayMinutes}m late
                     </span>
@@ -911,7 +924,7 @@ export default function JourneyPanel({
                   </div>
                   <div className="mt-1.5 flex items-center justify-between text-[11px] text-md-on-surface-variant tabular-nums">
                     <span className={leg.livePosition ? "font-medium text-md-ok" : ""}>
-                      {formatLiveSource(leg.livePosition?.source)}
+                      {leg.livePosition ? `${formatLiveSource(leg.livePosition.source)} · ${formatUpdatedAgo(leg.livePosition.updatedAtUtc, nowMs)}` : "Schedule estimate · no fresh GPS"}
                     </span>
                     <span>
                       {Math.round(leg.progress * 100)}% ·{" "}

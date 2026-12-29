@@ -175,8 +175,9 @@ export function mapAviationStackStatus(raw?: string | null): FlightStatus {
       return "landed";
     case "cancelled":
       return "cancelled";
-    case "incident":
-    case "diverted":
+    case "incident": return "incident";
+    case "diverted": return "diverted";
+    case "delayed":
       return "delayed";
     case "scheduled":
     default:
@@ -482,6 +483,8 @@ export function mapAviationStackToLeg(
     arrivalBaggage: normalizeBaggageBelt(item.arrival?.baggage),
     status,
     delayMinutes,
+    departureDelayMinutes: item.departure?.actual ? 0 : depDelay,
+    arrivalDelayMinutes: item.arrival?.actual ? 0 : (item.arrival?.delay == null ? depDelay : arrDelay),
     cruiseAltitudeFt: livePosition?.altitudeFt || 37000,
     cruiseSpeedKts: livePosition?.groundSpeedKts || 480,
     livePosition,

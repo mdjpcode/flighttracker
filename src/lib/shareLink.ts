@@ -1,3 +1,4 @@
+import { airportDate } from "./journeySetup";
 import { getAirport } from "./airports";
 import { normalizeFlightDate, normalizeFlightIata } from "./aviationStack";
 import { isValidIsoTimestamp } from "./storage";
@@ -27,6 +28,7 @@ type CompactLegTuple = [
   departureGate?: string,
   arrivalTerminal?: string,
   arrivalGate?: string,
+  flightDate?: string,
 ];
 
 interface CompactManualPayload {
@@ -102,11 +104,30 @@ export function buildShareQuery(journey: Journey): string {
       leg.departureGate !== "TBD" ? leg.departureGate : undefined,
       leg.arrivalTerminal !== "Terminal TBD" ? leg.arrivalTerminal : undefined,
       leg.arrivalGate !== "TBD" ? leg.arrivalGate : undefined,
+      leg.flightDate ?? airportDate(leg.scheduledDepartureUtc, leg.originTimezone),
     ]),
   };
 
   params.set("trip", toBase64Url(JSON.stringify(payload)));
   return `?${params.toString()}`;
+}
+
+export function mergeSharedJourney(saved: Journey[], incoming: Journey): Journey[] {
+  const sameTrip = (trip: Journey) => trip.legs.length === incoming.legs.length &&
+    trip.legs.every((leg, index) => {
+      const other = incoming.legs[index];
+      return leg.flightNumber === other.flightNumber && leg.originIata === other.originIata &&
+        leg.destinationIata === other.destinationIata &&
+        Date.parse(leg.scheduledDepartureUtc) === Date.parse(other.scheduledDepartureUtc);
+    });
+  const existing = saved.find(sameTrip);
+  if (!existing) return [incoming, ...saved];
+  const selected = incoming.legs.every(l => l.dataSource)
+    ? { ...existing, legs: incoming.legs.map((leg, i) => ({
+        ...leg, id: existing.legs[i].id, manualRegistration: existing.legs[i].manualRegistration,
+      })) }
+    : existing;
+  return [selected, ...saved.filter(j => j !== existing)];
 }
 
 export function parseShareParams(searchParams: URLSearchParams): ParsedShareLink | null {
@@ -155,6 +176,7 @@ export function parseShareParams(searchParams: URLSearchParams): ParsedShareLink
           destinationTimezone: destinationAirport?.timezone,
           originAirport,
           destinationAirport,
+          flightDate: normalizeFlightDate(tuple[9]) ?? airportDate(rawDep, originAirport?.timezone),
           scheduledDepartureUtc: new Date(rawDep).toISOString(),
           scheduledArrivalUtc: new Date(rawArr).toISOString(),
           departureTerminal:
@@ -181,6 +203,7 @@ export function parseShareParams(searchParams: URLSearchParams): ParsedShareLink
           travelerName: routeCodes.join(" → "),
           title: routeCodes.join(" → "),
           subtitle: legs.map((l) => l.flightNumber).join(" · "),
+          travelDate: legs[0].flightDate,
           legs,
         },
       };

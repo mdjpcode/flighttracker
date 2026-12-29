@@ -8,6 +8,8 @@ const VALID_STATUSES = new Set<FlightStatus>([
   "in_flight",
   "landed",
   "delayed",
+  "diverted",
+  "incident",
   "cancelled",
 ]);
 
@@ -189,6 +191,10 @@ function sanitizeLeg(raw: unknown): FlightLeg | null {
       typeof obj.arrivalBaggage === "string" ? obj.arrivalBaggage : undefined
     ),
     status,
+    departureDelayMinutes: typeof obj.departureDelayMinutes === "number" && Number.isFinite(obj.departureDelayMinutes)
+      ? Math.max(0, Math.round(obj.departureDelayMinutes)) : undefined,
+    arrivalDelayMinutes: typeof obj.arrivalDelayMinutes === "number" && Number.isFinite(obj.arrivalDelayMinutes)
+      ? Math.max(0, Math.round(obj.arrivalDelayMinutes)) : undefined,
     delayMinutes:
       typeof obj.delayMinutes === "number" && Number.isFinite(obj.delayMinutes)
         ? Math.max(0, Math.round(obj.delayMinutes))

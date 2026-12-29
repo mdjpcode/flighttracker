@@ -20,6 +20,8 @@ import {
   X,
 } from "lucide-react";
 import { resolveAirport } from "@/lib/airports";
+import { useTravelRefresh } from "@/hooks/useTravelRefresh";
+import { airportDate } from "@/lib/journeySetup";
 import { formatClock, getHeaderClocks } from "@/lib/clocks";
 import {
   assessConnections,
@@ -29,7 +31,7 @@ import {
 import { isKnownGate } from "@/lib/cphTransfer";
 import { computeLegTelemetry } from "@/lib/flightMath";
 import { getJourneyRefreshStatus } from "@/lib/refreshStatus";
-import { buildShareQuery, copyShareLink, parseShareParams } from "@/lib/shareLink";
+import { buildShareQuery, copyShareLink, mergeSharedJourney, parseShareParams } from "@/lib/shareLink";
 import { sanitizeSavedJourneys } from "@/lib/storage";
 import type {
   AircraftEnrichment,
@@ -152,11 +154,22 @@ export default function FlightTrackerApp() {
     Promise.resolve().then(async () => {
       if (cancelled) return;
       try {
+        let saved: Journey[] = [];
+        try {
+          const raw = window.localStorage.getItem(STORAGE_KEY);
+          if (raw) saved = sanitizeSavedJourneys(JSON.parse(raw));
+        } catch {
+          setBanner({ tone: "warning", message: "Could not read saved trips on this device." });
+        }
+        const selectTrip = (trips: Journey[]) => {
+          if (!trips.length) return;
+          setJourneys(trips);
+          setSelectedJourneyId(trips[0].id);
+          setActiveLegId(trips[0].legs[0].id);
+        };
         const shared = parseShareParams(new URLSearchParams(window.location.search));
         if (shared?.kind === "manual") {
-          setJourneys([shared.journey]);
-          setSelectedJourneyId(shared.journey.id);
-          setActiveLegId(shared.journey.legs[0]?.id ?? "");
+          selectTrip(mergeSharedJourney(saved, shared.journey));
           setBanner({
             tone: "info",
             message: `Loaded shared trip: ${shared.journey.subtitle}.`,
@@ -225,9 +238,7 @@ export default function FlightTrackerApp() {
               ...(travelDate ? { travelDate } : {}),
               legs,
             };
-            setJourneys([sharedJourney]);
-            setSelectedJourneyId(sharedJourney.id);
-            setActiveLegId(legs[0]?.id ?? "");
+            selectTrip(mergeSharedJourney(saved, sharedJourney));
             return;
           }
 
@@ -239,19 +250,11 @@ export default function FlightTrackerApp() {
           });
         }
 
-        const raw = window.localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const sanitized = sanitizeSavedJourneys(JSON.parse(raw) as unknown);
-          if (sanitized.length > 0 && !shared) {
-            setJourneys(sanitized);
-            setSelectedJourneyId(sanitized[0].id);
-            setActiveLegId(sanitized[0].legs[0]?.id ?? "");
-          }
-        }
+        selectTrip(saved);
       } catch {
         setBanner({
           tone: "warning",
-          message: "Saved trips could not be read from browser storage and were reset.",
+          message: "Could not load this journey. Check the shared link and retry.",
         });
       } finally {
         hasHydratedRef.current = true;
@@ -268,7 +271,7 @@ export default function FlightTrackerApp() {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(journeys));
     } catch {
-      // Storage quota or private browsing restriction
+      console.warn("Could not persist journeys in browser storage.");
     }
   }, [journeys]);
 
@@ -449,7 +452,7 @@ export default function FlightTrackerApp() {
   }, [journeyAirportIcaos]);
 
   // 5b. Look up CPH gate walk time & passport control wait time once both gates are known
-  const cphAirportIata = worstRisk?.airportIata;
+  const cphAirportIata = worstRisk?.airportChange ? undefined : worstRisk?.airportIata;
   const cphFromGate = worstRisk?.fromGate ?? "";
   const cphToGate = worstRisk?.toGate ?? "";
   const cphSchengenCrossing = worstRisk?.schengenCrossing ?? "none";
@@ -918,7 +921,12 @@ export default function FlightTrackerApp() {
       const refreshedLegs: FlightLeg[] = await Promise.all(
         currentJourney.legs.map(async (leg) => {
           try {
-            const targetDate = leg.flightDate ?? currentJourney.travelDate;
+            const targetDate = leg.flightDate ?? airportDate(leg.scheduledDepartureUtc,
+              leg.originTimezone ?? resolveAirport(leg.originIata, leg)?.timezone) ?? currentJourney.travelDate;
+            if (!targetDate) {
+              failures.push(leg.flightNumber + ": missing local flight date");
+              return leg;
+            }
             const params = new URLSearchParams({
               flight: leg.flightNumber,
               refresh: "1",
@@ -932,7 +940,15 @@ export default function FlightTrackerApp() {
               error?: string;
               warning?: string;
             };
+            if (res.headers.get("X-Offline-Cache")) {
+              failures.push(leg.flightNumber + ": offline, keeping saved schedule");
+              return leg;
+            }
             if (res.ok && data.leg) {
+              if (data.leg.flightDate !== targetDate || data.leg.originIata !== leg.originIata) {
+                failures.push(leg.flightNumber + ": date or origin mismatch");
+                return leg;
+              }
               updatedCount += 1;
               if (data.source?.startsWith("airlabs")) sourcesUsed.add("AirLabs");
               else if (data.source?.startsWith("aviationstack")) {
@@ -959,7 +975,12 @@ export default function FlightTrackerApp() {
 
       setJourneys((prev) =>
         prev.map((j) =>
-          j.id === currentJourney.id ? { ...j, legs: refreshedLegs } : j
+          j.id === currentJourney.id ? {
+            ...j,
+            legs: refreshedLegs.map((leg, i) => ({
+              ...leg, manualRegistration: j.legs[i].manualRegistration,
+            })),
+          } : j
         )
       );
       setNowMs(Date.now());
@@ -989,6 +1010,8 @@ export default function FlightTrackerApp() {
       setIsRefreshing(false);
     }
   }, [currentJourney]);
+
+  useTravelRefresh(currentJourney, isRefreshing || isOffline, handleRefreshJourney);
 
   const activeBanner =
     banner ??

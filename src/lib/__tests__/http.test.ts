@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { safeReadJson, sanitizeErrorMessage } from "../http";
+import { describe, expect, it, vi } from "vitest";
+import { fetchWithTimeout, safeReadJson, sanitizeErrorMessage } from "../http";
 
 describe("http helpers", () => {
   it("redacts sensitive query parameters and bearer tokens from error strings", () => {
@@ -30,4 +30,19 @@ describe("http helpers", () => {
       )
     ).toEqual({ ok: true });
   });
+});
+
+it("times out even when headers arrived but the body stalls", async () => {
+  const mock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) =>
+    new Response(new ReadableStream({
+      start(controller) {
+        init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+      },
+    }))
+  );
+  try {
+    await expect(fetchWithTimeout("https://example.test", {}, 20)).rejects.toThrow(/timed out/);
+  } finally {
+    mock.mockRestore();
+  }
 });

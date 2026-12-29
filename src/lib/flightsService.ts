@@ -148,6 +148,7 @@ export async function lookupLiveFlight(
 
   const cacheKey = `${parsed.param}:${parsed.value}:${targetDate ?? "auto"}`;
   const nowMs = Date.now();
+  pruneCache(nowMs);
   const cached = flightCache.get(cacheKey);
 
   if (cached) {
@@ -235,7 +236,7 @@ async function resolveFlightAcrossProviders(args: {
   const { param, value, targetDate, cacheKey, aviationStackKey, airLabsKey, staleEntry } = args;
 
   const tryStaleFallback = (status: number, message: string): FlightLookupResult => {
-    if (staleEntry) {
+    if (staleEntry && Date.now() - staleEntry.fetchedAt < 6 * 60 * 60_000) {
       return {
         status: 200,
         body: {

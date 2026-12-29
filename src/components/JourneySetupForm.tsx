@@ -222,7 +222,7 @@ export default function JourneySetupForm({
     }
   }
 
-  function handleManualSubmit(e: React.FormEvent) {
+  async function handleManualSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
 
@@ -231,9 +231,25 @@ export default function JourneySetupForm({
       return;
     }
 
+    const missing = [...new Set(drafts.flatMap(d => [d.originIata, d.destinationIata])
+      .map(code => code.trim().toUpperCase()).filter(code => !getAirport(code)))];
+    let airports = {};
+    if (missing.length) {
+      setIsSubmitting(true);
+      try {
+        const res = await fetch("/api/airports?codes=" + encodeURIComponent(missing.join(",")));
+        if (!res.ok) throw new Error();
+        airports = (await res.json()).airports ?? {};
+      } catch {
+        setError("Could not resolve airport time zones. Check the codes and your connection.");
+        return;
+      } finally {
+        setIsSubmitting(false);
+      }
+    }
     const legs: FlightLeg[] = [];
     for (let i = 0; i < drafts.length; i++) {
-      const result = buildManualFlightLeg(drafts[i], `Flight ${i + 1}`);
+      const result = buildManualFlightLeg(drafts[i], `Flight ${i + 1}`, airports);
       if (!result.leg) {
         setError(result.error ?? `Flight ${i + 1} details are incomplete.`);
         return;
@@ -540,7 +556,7 @@ export default function JourneySetupForm({
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <div>
                   <label className="text-[11px] text-md-on-surface-variant">
-                    Departs {draft.originIata || "origin"} ({originTz})
+                    Departs {draft.originIata || "origin"} ({getAirport(draft.originIata) ? originTz : "local"})
                   </label>
                   <div className="mt-1 grid grid-cols-[1.2fr_1fr] gap-1.5">
                     <input
@@ -564,7 +580,7 @@ export default function JourneySetupForm({
 
                 <div>
                   <label className="text-[11px] text-md-on-surface-variant">
-                    Arrives {draft.destinationIata || "dest"} ({destTz})
+                    Arrives {draft.destinationIata || "dest"} ({getAirport(draft.destinationIata) ? destTz : "local"})
                   </label>
                   <div className="mt-1 grid grid-cols-[1.2fr_1fr] gap-1.5">
                     <input
@@ -678,6 +694,7 @@ export default function JourneySetupForm({
 
       <button
         type="submit"
+        disabled={isSubmitting}
         className="min-h-12 w-full rounded-full bg-md-primary px-6 text-sm font-medium text-md-on-primary transition hover:brightness-105"
       >
         Start Tracking

@@ -24,9 +24,15 @@ export async function fetchWithTimeout(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, {
+    const response = await fetch(url, {
       ...init,
       signal: controller.signal,
+    });
+    // These providers return small JSON payloads. Keep the timer through the final byte.
+    if (!response.body) return response;
+    const bytes = await response.arrayBuffer();
+    return new Response(bytes, {
+      status: response.status, statusText: response.statusText, headers: response.headers,
     });
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") {

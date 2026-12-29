@@ -131,7 +131,7 @@ describe("connectionRisk engine", () => {
     expect(conn.airportChange).toBe(true);
     expect(conn.toAirportIata).toBe("LGW");
     expect(conn.effectiveBufferMinutes).toBe(100);
-    expect(conn.riskLevel).toBe("safe");
+    expect(conn.riskLevel).toBe("at_risk");
   });
 
   it("flags international transfer for international-to-international transit via JFK", () => {

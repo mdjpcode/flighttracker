@@ -1,6 +1,6 @@
 import { getAirport } from "./airports";
 import { normalizeFlightIata, parseAviationStackTimeToUtc } from "./aviationStack";
-import type { FlightLeg } from "./types";
+import type { Airport, FlightLeg } from "./types";
 
 export interface ManualLegDraft {
   id: string;
@@ -20,6 +20,15 @@ export interface ManualLegDraft {
 const IATA_PATTERN = /^[A-Z]{3}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^\d{2}:\d{2}$/;
+
+export function airportDate(utc: string, timezone?: string): string | undefined {
+  if (!timezone) return undefined;
+  try {
+    return new Intl.DateTimeFormat("sv-SE", { timeZone: timezone }).format(new Date(utc));
+  } catch {
+    return undefined;
+  }
+}
 
 export function getLocalDateString(date: Date = new Date()): string {
   const year = date.getFullYear();
@@ -79,7 +88,8 @@ export function createEmptyLegDraft(
 
 export function buildManualFlightLeg(
   draft: ManualLegDraft,
-  label: string
+  label: string,
+  airports: Record<string, Airport> = {}
 ): { leg?: FlightLeg; error?: string } {
   const originIata = draft.originIata.trim().toUpperCase();
   const destinationIata = draft.destinationIata.trim().toUpperCase();
@@ -118,10 +128,16 @@ export function buildManualFlightLeg(
     };
   }
 
-  const originAirport = getAirport(originIata);
-  const destinationAirport = getAirport(destinationIata);
+  const originAirport = getAirport(originIata) ?? airports[originIata];
+  const destinationAirport = getAirport(destinationIata) ?? airports[destinationIata];
   const originTimezone = originAirport?.timezone;
   const destinationTimezone = destinationAirport?.timezone;
+
+  for (const airport of [originAirport, destinationAirport]) {
+    if (!airportDate("2026-01-01", airport?.timezone)) {
+      return { error: label + ": airport time zone unavailable. Check the codes and try again." };
+    }
+  }
 
   const scheduledDepartureUtc = parseAviationStackTimeToUtc(
     `${draft.departureDate}T${draft.departureTime}:00`,

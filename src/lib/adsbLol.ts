@@ -124,7 +124,21 @@ export function parseAdsbLolAircraft(
   };
 }
 
+const pending = new Map<string, Promise<AdsbLolMatch | null>>();
+
 async function queryAdsbLol(path: string, cacheKey: string): Promise<AdsbLolMatch | null> {
+  const existing = pending.get(cacheKey);
+  if (existing) return existing;
+  const request = loadAdsbLol(path, cacheKey);
+  pending.set(cacheKey, request);
+  try {
+    return await request;
+  } finally {
+    pending.delete(cacheKey);
+  }
+}
+
+async function loadAdsbLol(path: string, cacheKey: string): Promise<AdsbLolMatch | null> {
   const nowMs = Date.now();
   const cached = cache.get(cacheKey);
   if (cached && cached.expiresAt > nowMs) {

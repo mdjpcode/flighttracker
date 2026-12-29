@@ -41,8 +41,8 @@ export function formatMinutesCompact(minutes: number): string {
 /**
  * Compute estimated times, effective delays, and real-time schedule progress
  * for every leg in a journey based on actual live timestamps.
- * If a provider reports `delayMinutes > 0` while leaving `estimated === scheduled`,
- * apply `delayMinutes` so connection buffer never underestimates delays.
+ * Prefer an event-specific delay when an estimate still equals schedule.
+ * Older saved trips only have the combined delayMinutes field.
  */
 export function computeJourneyLegs(
   legs: FlightLeg[],
@@ -59,16 +59,16 @@ export function computeJourneyLegs(
     const estimatedDepartureUtc =
       leg.estimatedDepartureUtc && depDiffFromApi !== 0
         ? leg.estimatedDepartureUtc
-        : addMinutes(leg.scheduledDepartureUtc, leg.delayMinutes);
+        : addMinutes(leg.scheduledDepartureUtc, leg.departureDelayMinutes ?? leg.delayMinutes);
 
     const estimatedArrivalUtc =
       leg.estimatedArrivalUtc && arrDiffFromApi !== 0
         ? leg.estimatedArrivalUtc
-        : addMinutes(leg.scheduledArrivalUtc, leg.delayMinutes);
+        : addMinutes(leg.scheduledArrivalUtc, leg.arrivalDelayMinutes ?? leg.delayMinutes);
 
-    const effectiveDelayMinutes = Math.max(
-      0,
-      leg.delayMinutes,
+    const beforeDeparture = ["scheduled", "boarding", "delayed"].includes(leg.status);
+    const effectiveDelayMinutes = Math.max(0,
+      beforeDeparture ? diffMinutes(leg.scheduledDepartureUtc, estimatedDepartureUtc) : 0,
       diffMinutes(leg.scheduledArrivalUtc, estimatedArrivalUtc)
     );
 
@@ -89,6 +89,8 @@ export function computeJourneyLegs(
 
     return {
       ...leg,
+      livePosition: leg.livePosition && nowMs - Date.parse(leg.livePosition.updatedAtUtc) < 120_000
+        ? leg.livePosition : undefined,
       effectiveDelayMinutes,
       estimatedDepartureUtc,
       estimatedArrivalUtc,
@@ -163,7 +165,8 @@ export function assessConnections(
     const { riskLevel, headline } = classifyBuffer(
       inbound.status,
       outbound.status,
-      effectiveBufferMinutes
+      effectiveBufferMinutes,
+      airportChange
     );
 
     assessments.push({
@@ -192,7 +195,8 @@ export function assessConnections(
 function classifyBuffer(
   inboundStatus: FlightLeg["status"],
   outboundStatus: FlightLeg["status"],
-  effectiveBufferMinutes: number
+  effectiveBufferMinutes: number,
+  airportChange: boolean
 ): {
   riskLevel: ConnectionRiskLevel;
   headline: string;
@@ -203,6 +207,13 @@ function classifyBuffer(
       headline: "Cancelled",
     };
   }
+
+  for (const status of [inboundStatus, outboundStatus]) {
+    if (status === "diverted" || status === "incident") {
+      return { riskLevel: "at_risk", headline: status === "diverted" ? "Diverted" : "Incident" };
+    }
+  }
+  if (airportChange) return { riskLevel: "at_risk", headline: "Airport change" };
 
   if (effectiveBufferMinutes < BUFFER_RED_MAX_EXCLUSIVE) {
     return {

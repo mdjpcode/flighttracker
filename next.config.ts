@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  env: { NEXT_PUBLIC_CACHE_VERSION: process.env.VERCEL_GIT_COMMIT_SHA || String(Date.now()) },
   turbopack: {
     rules: {
       "*.css": {

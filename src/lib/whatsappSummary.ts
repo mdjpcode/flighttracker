@@ -73,6 +73,7 @@ function describePreDepartureStatus(leg: ComputedLeg): string {
   if (leg.status === "boarding") {
     return `Boarding, ${formatDelayPhrase(leg)}`;
   }
+  if (leg.status === "delayed" && !leg.effectiveDelayMinutes) return "Delayed";
   return formatDelayPhrase(leg, true);
 }
 
@@ -161,6 +162,11 @@ export function buildWhatsAppSummaryText(
     return lines.join("\n");
   }
 
+  const disruption = legs.find(l => l.status === "diverted" || l.status === "incident");
+  if (disruption) {
+    return `⚠️ ${routeLine}\n${disruption.flightNumber}: ${disruption.status}. Check with the airline for updated travel plans.`;
+  }
+
   // Scenario 5: Final leg landed
   if (finalLeg.status === "landed") {
     const landText = formatLocalTimeWithTz(
@@ -187,6 +193,10 @@ export function buildWhatsAppSummaryText(
       `${finalLeg.flightNumber} is in the air (${formatDelayPhrase(finalLeg)})${remainingText}`,
       buildArrivalLine(finalLeg, false),
     ].join("\n");
+  }
+
+  if (worstRisk?.airportChange) {
+    return `⚠️ ${routeLine}\nAirport change: ${worstRisk.airportIata} → ${worstRisk.toAirportIata}. Allow for ground transport.`;
   }
 
   // Scenario 6b: Tight or missed connection (before final leg departs)

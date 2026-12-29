@@ -1,4 +1,5 @@
-const CACHE_NAME = "man-plq-flight-tracker-v1";
+const PREFIX = "man-plq-flight-tracker-";
+const CACHE_NAME = PREFIX + (new URL(self.location.href).searchParams.get("build") || "v2");
 const APP_SHELL_ASSETS = [
   "/",
   "/manifest.json",
@@ -20,9 +21,14 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL_ASSETS))
+      .then(async (cache) => {
+        await cache.addAll(APP_SHELL_ASSETS);
+        const shell = await cache.match("/");
+        const html = await shell.text();
+        const assets = Array.from(html.matchAll(/(?:src|href)="(\/_next\/static\/[^"]+\.(?:js|css))"/g), m => m[1]);
+        await cache.addAll([...new Set(assets)]);
+      })
       .then(() => self.skipWaiting())
-      .catch(() => self.skipWaiting())
   );
 });
 
@@ -33,7 +39,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_NAME)
+            .filter((key) => key.startsWith(PREFIX) && key !== CACHE_NAME)
             .map((oldKey) => caches.delete(oldKey))
         )
       )
@@ -46,9 +52,9 @@ async function networkFirstWithCache(request, fallbackUrl) {
   try {
     const response = await fetch(request);
     if (response.ok && response.type === "basic") {
-      cache.put(request, response.clone()).catch(() => {});
+      await cache.put(request, response.clone()).catch(() => {});
       if (fallbackUrl) {
-        cache.put(fallbackUrl, response.clone()).catch(() => {});
+        await cache.put(fallbackUrl, response.clone()).catch(() => {});
       }
     }
     return response;
@@ -56,7 +62,16 @@ async function networkFirstWithCache(request, fallbackUrl) {
     const cached =
       (await cache.match(request)) ||
       (fallbackUrl ? await cache.match(fallbackUrl) : undefined);
-    if (cached) return cached;
+    if (cached && fallbackUrl) return cached;
+    if (cached) {
+      const age = Date.now() - Date.parse(cached.headers.get("date") || "");
+      if (age >= 0 && age < 6 * 3600000) {
+        const headers = new Headers(cached.headers);
+        headers.set("X-Offline-Cache", "1");
+        return new Response(cached.body, { headers });
+      }
+      await cache.delete(request);
+    }
     return new Response(
       JSON.stringify({
         error: "You are offline and no saved copy is available yet.",
