@@ -212,6 +212,7 @@ function sanitizeLeg(raw: unknown): FlightLeg | null {
         ? obj.cruiseSpeedKts
         : 480,
     livePosition: sanitizeLivePosition(obj.livePosition),
+    pendingLiveLookup: obj.pendingLiveLookup === true || undefined,
     dataSource:
       rawDataSource === "aviationstack" || rawDataSource === "airlabs"
         ? rawDataSource

@@ -171,7 +171,7 @@ describe("/api/flights route", () => {
         )
       );
 
-    const req = new NextRequest("http://localhost/api/flights?flight=BA117");
+    const req = new NextRequest("http://localhost/api/flights?flight=BA117&refresh=1");
     const res = await GET(req);
     expect(res.status).toBe(200);
     expect(fetchSpy).toHaveBeenCalledTimes(3);
@@ -411,7 +411,7 @@ describe("/api/flights route", () => {
     expect(spy).toHaveBeenCalledTimes(6);
   });
 
-  it("serves automatic updates from AirLabs and reuses the schedule cache", async () => {
+  it.each(["", "&refresh=auto"])("tries AirLabs first and reuses the schedule cache %s", async (mode) => {
     process.env.AIRLABS_API_KEY = "test";
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({
       response: {
@@ -420,7 +420,7 @@ describe("/api/flights route", () => {
       },
     }));
     const request = () => GET(new NextRequest(
-      "http://localhost/api/flights?flight=SK542&date=2026-12-26&refresh=auto"
+      "http://localhost/api/flights?flight=SK542&date=2026-12-26" + mode
     ));
     expect((await (await request()).json()).source).toBe("airlabs");
     const now = Date.now();

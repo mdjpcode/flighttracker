@@ -125,8 +125,7 @@ async function enrichLegWithAdsbLol(leg: FlightLeg): Promise<{ leg: FlightLeg; e
 export async function lookupLiveFlight(
   rawFlight: string,
   forceRefresh = false,
-  rawDate?: string | null,
-  automatic = false
+  rawDate?: string | null
 ): Promise<FlightLookupResult> {
   const parsed = parseFlightQuery(rawFlight);
   if (!parsed) {
@@ -224,7 +223,7 @@ export async function lookupLiveFlight(
     cacheKey,
     aviationStackKey,
     airLabsKey,
-    automatic,
+    manualRefresh: forceRefresh,
     staleEntry: cached,
   });
   inflightRequests.set(cacheKey, promise);
@@ -252,7 +251,7 @@ async function resolveFlightAcrossProviders(args: {
   cacheKey: string;
   aviationStackKey?: string;
   airLabsKey?: string;
-  automatic: boolean;
+  manualRefresh: boolean;
   staleEntry?: CacheEntry;
 }): Promise<FlightLookupResult> {
   const { param, value, targetDate, cacheKey, aviationStackKey, airLabsKey, staleEntry } = args;
@@ -277,10 +276,10 @@ async function resolveFlightAcrossProviders(args: {
     return { status, body: { error: message } };
   };
 
-  // Preserve AviationStack for explicit lookups and missing AirLabs records.
-  const providers: FlightDataSource[] = args.automatic
-    ? ["airlabs", "aviationstack"]
-    : ["aviationstack", "airlabs"];
+  // Save AviationStack for manual refresh and missing AirLabs records.
+  const providers: FlightDataSource[] = args.manualRefresh
+    ? ["aviationstack", "airlabs"]
+    : ["airlabs", "aviationstack"];
   let failure: { status: number; message: string } | undefined;
   for (const provider of providers) {
     const stack = provider === "aviationstack";

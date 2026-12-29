@@ -28,6 +28,13 @@ describe("travel polling", () => {
     expect(trackedLegs([landed], departure)).toEqual([landed]);
   });
 
+  it("only retries manual tickets with consent and in the travel window", () => {
+    const ticket = { ...leg, dataSource: undefined, pendingLiveLookup: true };
+    expect(isUpdateDue(ticket, departure - 121 * minute)).toBe(false);
+    expect(isUpdateDue(ticket, departure - 120 * minute)).toBe(true);
+    expect(isUpdateDue({ ...ticket, pendingLiveLookup: false }, departure)).toBe(false);
+  });
+
   it("increases frequency at departure and ahead of arrival", () => {
     expect(travelIntervalMs(leg, departure - 90 * minute)).toBe(20 * minute);
     expect(travelIntervalMs(leg, departure - 60 * minute)).toBe(10 * minute);

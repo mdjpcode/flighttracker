@@ -2,13 +2,13 @@ import type { ComputedLeg } from "./types";
 
 const MINUTE = 60_000;
 type TravelLeg = Pick<ComputedLeg,
-  "status" | "dataSource" | "scheduledDepartureUtc" | "estimatedDepartureUtc" |
+  "status" | "pendingLiveLookup" | "dataSource" | "scheduledDepartureUtc" | "estimatedDepartureUtc" |
   "estimatedArrivalUtc" | "lastUpdatedUtc"
 >;
 
 // Keep checking a delayed flight, even if the original arrival time has passed.
 export function travelIntervalMs(leg: TravelLeg, now: number): number | null {
-  if (!leg.dataSource || !["scheduled", "boarding", "delayed", "in_flight"].includes(leg.status)) {
+  if ((!leg.dataSource && !leg.pendingLiveLookup) || !["scheduled", "boarding", "delayed", "in_flight"].includes(leg.status)) {
     return null;
   }
   const scheduled = Date.parse(leg.scheduledDepartureUtc);

@@ -82,6 +82,8 @@ export interface FlightLeg {
   cruiseSpeedKts: number;
   /** Real-time telemetry when provided by AviationStack, AirLabs, or ADSB.lol. */
   livePosition?: LivePosition;
+  /** User opted in to trying live updates for this manually saved flight. */
+  pendingLiveLookup?: boolean;
   dataSource?: FlightDataSource;
   lastUpdatedUtc?: string;
 }

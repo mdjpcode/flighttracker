@@ -967,6 +967,13 @@ export default function FlightTrackerApp() {
                 warnings.push(`${leg.flightNumber} has no newer update. Keeping saved details.`);
                 return leg;
               }
+              if (leg.pendingLiveLookup && (
+                data.leg.destinationIata !== leg.destinationIata ||
+                data.leg.flightNumber !== leg.flightNumber
+              )) {
+                warnings.push(`${leg.flightNumber} did not match your ticket. Keeping manual times.`);
+                return leg;
+              }
               if (data.leg.flightDate !== targetDate || data.leg.originIata !== leg.originIata) {
                 failures.push(leg.flightNumber + ": date or origin mismatch");
                 return leg;

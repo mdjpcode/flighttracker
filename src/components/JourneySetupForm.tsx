@@ -47,6 +47,7 @@ export default function JourneySetupForm({
   const [flight2, setFlight2] = useState(initialFlights[1]);
   const [travelDate, setTravelDate] = useState(initialTravelDate || todayDate);
   const [flight2NextDay, setFlight2NextDay] = useState(false);
+  const [retryLive, setRetryLive] = useState(false);
   const [showManual, setShowManual] = useState(false);
 
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(
@@ -72,20 +73,30 @@ export default function JourneySetupForm({
   function openManualMode() {
     const secondLegDate =
       travelDate && flight2NextDay ? addDaysToIsoDate(travelDate, 1) : travelDate;
-    setDrafts((prev) =>
-      prev.map((d, idx) => {
-        const defaultDate = idx === 1 ? secondLegDate : travelDate;
+    setDrafts((prev) => {
+      const preset = ROUTE_PRESETS.find((p) => p.id === selectedPresetId);
+      const entries = [
+        { code: flight1.trim().toUpperCase(), date: travelDate },
+        { code: flight2.trim().toUpperCase(), date: secondLegDate },
+      ].filter((entry) => entry.code);
+      const next = [...prev];
+      if (entries.length === 1 && next.length === 2 && !next[1].departureTime && !next[1].arrivalTime) {
+        next.pop();
+      }
+      if (entries.length === 2 && next.length === 1) {
+        next.push(createEmptyLegDraft(next[0].destinationIata, preset?.routeCodes[2] ?? "", "2"));
+      }
+      return next.map((draft, idx) => {
+        const entry = entries[idx];
+        const date = entry?.date || travelDate;
         return {
-          ...d,
-          flightNumber:
-            idx === 0
-              ? flight1.trim().toUpperCase() || d.flightNumber
-              : flight2.trim().toUpperCase() || d.flightNumber,
-          departureDate: d.departureDate || defaultDate || "",
-          arrivalDate: d.arrivalDate || defaultDate || "",
+          ...draft,
+          flightNumber: entry?.code || draft.flightNumber,
+          departureDate: draft.departureTime ? draft.departureDate : date || draft.departureDate,
+          arrivalDate: draft.arrivalTime ? draft.arrivalDate : date || draft.arrivalDate,
         };
-      })
-    );
+      });
+    });
     setError(null);
     setShowManual(true);
   }
@@ -181,6 +192,7 @@ export default function JourneySetupForm({
             if (!res.ok || !data.leg) {
               return {
                 ok: false as const,
+                status: res.status,
                 error: `Flight ${idx + 1} (${entry.code.toUpperCase()}): ${data.error ?? `HTTP ${res.status}`}`,
               };
             }
@@ -203,7 +215,16 @@ export default function JourneySetupForm({
 
       const failures = lookups.filter((r) => !r.ok);
       if (failures.length > 0) {
-        setError(failures.map((f) => f.error).join(" "));
+        const messages = failures.map((failure) => {
+          if (failure.status === 429) {
+            return "Live flight lookup has reached a request limit. Enter your ticket times below and choose whether to retry near departure.";
+          }
+          if (failure.status === 404) {
+            return "No live match for the selected date. Check the flight number and date or enter your ticket times.";
+          }
+          return failure.error;
+        });
+        setError([...new Set(messages)].join(" "));
         return;
       }
 
@@ -254,7 +275,7 @@ export default function JourneySetupForm({
         setError(result.error ?? `Flight ${i + 1} details are incomplete.`);
         return;
       }
-      legs.push(result.leg);
+      legs.push(retryLive ? { ...result.leg, pendingLiveLookup: true } : result.leg);
     }
 
     legs.sort(
@@ -690,6 +711,24 @@ export default function JourneySetupForm({
         <p className="rounded-2xl bg-md-error-container px-4 py-2.5 text-xs text-md-on-error-container">
           {error}
         </p>
+      )}
+
+      {flightsConfigured && (
+        <label className="flex items-start gap-3 rounded-xl bg-md-surface-container-high p-3 text-sm text-md-on-surface">
+          <input
+            type="checkbox"
+            className="mt-1 size-4 shrink-0"
+            checked={retryLive}
+            onChange={(e) => setRetryLive(e.target.checked)}
+          />
+          <span>
+            Try live tracking near departure
+            <span className="mt-1 block text-xs text-md-on-surface-variant">
+              Starting two hours before departure, check while this trip is open and online.
+              Keep ticket times until a matching flight is found.
+            </span>
+          </span>
+        </label>
       )}
 
       <button

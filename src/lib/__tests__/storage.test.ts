@@ -27,6 +27,7 @@ describe("storage sanitization", () => {
           },
           {
             id: "good-leg",
+            pendingLiveLookup: true,
             flightNumber: "ba117",
             originIata: "lhr",
             destinationIata: "jfk",
@@ -46,6 +47,7 @@ describe("storage sanitization", () => {
     expect(result).toHaveLength(1);
     expect(result[0].id).toBe("j-1");
     expect(result[0].legs).toHaveLength(1);
+    expect(result[0].legs[0].pendingLiveLookup).toBe(true);
     expect(result[0].legs[0].flightNumber).toBe("BA117");
     expect(result[0].legs[0].originIata).toBe("LHR");
     expect(result[0].legs[0].status).toBe("scheduled");
